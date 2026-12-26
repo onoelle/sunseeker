@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { arrowColor, bearing, distanceKm, formatDiff, pickPlaces, summary } from '../logic.js';
+import { CONFIG, arrowColor, bearing, distanceKm, formatDiff, pickPlaces, summary, sunHours } from '../logic.js';
 
 const rows = JSON.parse(readFileSync(new URL('../data/places.json', import.meta.url)));
 const berlin = { lat: 52.52, lon: 13.405 };
@@ -44,9 +44,39 @@ test('Farben: grau, blass, kräftig, gekappt', () => {
 });
 
 test('Texte', () => {
-  assert.equal(formatDiff(1.52), '+1,5 h');
-  assert.equal(formatDiff(-0.04), '±0 h');
-  assert.equal(formatDiff(-2), '−2,0 h');
-  assert.match(summary([{ name: 'A', diff: 0.2, hours: 1 }]), /lohnt sich heute nicht/);
-  assert.match(summary([{ name: 'A', diff: 0.2, hours: 1 }, { name: 'B', diff: 2, hours: 3 }]), /B mit 3,0 h \(\+2,0 h\)/);
+  assert.equal(formatDiff(1.52), '+1,5\u00a0h');
+  assert.equal(formatDiff(-0.04), '±0\u00a0h');
+  assert.equal(formatDiff(-2), '−2,0\u00a0h');
+  const a = { name: 'A', diff: 0.2, hours: 1 };
+  assert.match(summary(0.8, [a]), /lohnt sich heute nicht/);
+  assert.match(summary(1, [a, { name: 'B', diff: 2, hours: 3 }]), /B mit 3,0\sh \(\+2,0\sh\)/);
+  assert.match(summary(1, [a, { name: 'B', diff: 2, hours: 3 }], 'rest'), /B mit noch 3,0\sh/);
+  assert.match(summary(0, [{ name: 'A', diff: 0, hours: 0 }], 'rest'), /keine Sonne mehr/);
+  assert.match(summary(0, [{ name: 'A', diff: 0, hours: 0 }], 'day'), /lohnt sich heute nicht/);
+});
+
+test('Entfernung ist einstellbar, der Ring wächst mit', () => {
+  for (const distanceKm of [50, 100, 250, 500]) {
+    const places = pickPlaces({ lat: 51.316, lon: 9.497 }, rows, { ...CONFIG, distanceKm });
+    // 500 km nordwestlich von Kassel liegt nur Nordsee.
+    assert.equal(places.length, distanceKm === 500 ? 7 : 8, `${distanceKm} km`);
+    for (const p of places) assert.ok(p.km >= distanceKm * 0.8 && p.km <= distanceKm * 1.2, p.name);
+  }
+});
+
+test('Verbleibende Stunden: vorangegangene Stunde, angebrochene anteilig, Ortszeit', () => {
+  // Sonne von 12 bis 15 Uhr Ortszeit (UTC+1), Folgetag wird ignoriert
+  const time = Array.from({ length: 48 }, (_, i) => `2026-12-${26 + Math.floor(i / 24)}T${String(i % 24).padStart(2, '0')}:00`);
+  const data = {
+    utc_offset_seconds: 3600,
+    daily: { sunshine_duration: [3 * 3600, 3600] },
+    hourly: { time, sunshine_duration: time.map((_, i) => ([13, 14, 15, 37].includes(i) ? 3600 : 0)) },
+  };
+  const rest = (utc) => sunHours(data, Date.parse(`2026-12-26T${utc}:00Z`)).rest;
+  assert.equal(sunHours(data, 0).day, 3);
+  assert.equal(rest('08:00'), 3);
+  assert.equal(rest('11:30'), 2.5);
+  assert.equal(rest('13:45'), 0.25);
+  assert.equal(rest('14:00'), 0);
+  assert.equal(sunHours({}), null);
 });

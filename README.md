@@ -1,22 +1,20 @@
 # Sonnenradar
 
-Zeigt auf einer Karte die Sonnenstunden für heute am eigenen Standort und, wie viel mehr oder weniger Sonne es in acht Richtungen in rund 100 km Entfernung gibt.
+Zeigt auf einer Karte die Sonnenstunden für heute am eigenen Standort und, wie viel mehr oder weniger Sonne es in acht Richtungen in einstellbarer Entfernung gibt.
 
 - Gelber Pfeil: mehr Sonne. Blauer Pfeil: weniger. Blass ab 0,5 h, kräftig ab 2 h Unterschied, darunter grau.
-- Gezählt wird der ganze Tag, also auch schon vergangene Stunden.
-- Je Himmelsrichtung wird der größte Ort in 80 bis 120 km Luftlinie gewählt (Europa, ab 5.000 Einwohnern), mit etwas Abstand zu den Nachbarrichtungen. Gibt es keinen, entfällt der Pfeil.
+- Umschaltbar: Sonnenstunden für den ganzen Tag oder nur die ab jetzt verbleibenden (die angebrochene Stunde zählt anteilig, Fahrzeit wird nicht abgezogen).
+- Die Entfernung ist von 50 bis 500 km einstellbar, voreingestellt sind 100 km. Beide Einstellungen merkt sich der Browser.
+- Je Himmelsrichtung wird der größte Ort in etwa dieser Entfernung (Luftlinie, ±20 %) gewählt (Europa, ab 5.000 Einwohnern), mit etwas Abstand zu den Nachbarrichtungen. Gibt es keinen, entfällt der Pfeil.
 
 ## Starten
 
 Statische Seite ohne Build-Schritt: `npm start`, dann http://localhost:8000 öffnen. Direkt als Datei geöffnet funktioniert sie nicht. Auf dem Handy braucht die Standortabfrage HTTPS, zum Beispiel über GitHub Pages.
 
-Tests: `npm test`. Entfernung, Anzahl der Richtungen und Farbschwellen stehen in `CONFIG` in `logic.js`.
+Tests: `npm test`. Voreingestellte Entfernung, Anzahl der Richtungen und Farbschwellen stehen in `CONFIG` in `logic.js`.
+
+Jeder Push auf `main` geht über GitHub Pages live. Bei Änderungen an `app.js`, `logic.js` oder `style.css` die Nummer hinter `?v=` in `index.html` und `app.js` erhöhen, sonst mischt der Browser-Cache alte und neue Dateien.
 
 ## Quellen
 
 Wetter und Ortssuche: [Open-Meteo](https://open-meteo.com/) (CC BY 4.0, kostenlos für nicht kommerzielle Nutzung). Karte: © [OpenStreetMap](https://www.openstreetmap.org/copyright)-Mitwirkende. Orte: [GeoNames](https://www.geonames.org/) (CC BY 4.0), erzeugt mit `tools/build-places.cjs`. Kartenbibliothek: [Leaflet](https://leafletjs.com/).
-
-## Ideen für später
-
-- Optional nur die verbleibenden Sonnenstunden zählen
-- Entfernung in der App einstellbar machen

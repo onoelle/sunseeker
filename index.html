@@ -10,7 +10,7 @@
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="stylesheet" href="vendor/leaflet.css">
-  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="style.css?v=2">
 </head>
 <body>
   <main id="map" aria-label="Karte mit Sonnenstunden"></main>
@@ -26,10 +26,20 @@
   <section id="panel">
     <p id="status" role="status">Standort wird ermittelt …</p>
     <button type="button" id="retry" hidden>Erneut versuchen</button>
+    <div id="controls">
+      <label for="distance">Entfernung</label>
+      <input type="range" id="distance" min="50" max="500" step="10" value="100">
+      <output id="distance-value" for="distance">100 km</output>
+      <fieldset>
+        <legend>Welche Sonnenstunden zählen?</legend>
+        <label><input type="radio" name="mode" value="day" checked><span>Ganzer Tag</span></label>
+        <label><input type="radio" name="mode" value="rest"><span>Verbleibende Sonnenstunden</span></label>
+      </fieldset>
+    </div>
     <div id="legend" aria-hidden="true"><span>weniger Sonne</span><i></i><span>mehr Sonne</span></div>
   </section>
 
   <script src="vendor/leaflet.js"></script>
-  <script type="module" src="app.js"></script>
+  <script type="module" src="app.js?v=2"></script>
 </body>
 </html>

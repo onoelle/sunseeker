@@ -1,12 +1,12 @@
 /* global L */
 import {
-  arrowColor, formatDiff, formatHours, nearestPlace, pickPlaces, summary,
-} from './logic.js';
+  CONFIG, arrowColor, formatDiff, formatHours, nearestPlace, pickPlaces, summary, sunHours,
+} from './logic.js?v=2';
 
 const $ = (id) => document.getElementById(id);
 const REFRESH_AFTER_MS = 60 * 60 * 1000;
 
-const map = L.map('map', { zoomControl: false, zoomSnap: 0, minZoom: 5, maxZoom: 13 })
+const map = L.map('map', { zoomControl: false, zoomSnap: 0, minZoom: 3, maxZoom: 13 })
   .setView([51.2, 10.3], 6);
 map.attributionControl.setPrefix(false);
 const tiles = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
@@ -31,53 +31,66 @@ const placeRows = fetch('data/places.json').then((r) => {
 });
 placeRows.catch(() => {}); // wird beim Verwenden gemeldet
 
-let current = null; // { origin, places, hours, loadedAt }
+// Einstellungen bleiben auf dem Gerät gespeichert.
+const settings = { distanceKm: CONFIG.distanceKm, mode: 'day' };
+try {
+  const saved = JSON.parse(localStorage.getItem('sonnenradar')) || {};
+  if (saved.distanceKm >= 50 && saved.distanceKm <= 500) settings.distanceKm = saved.distanceKm;
+  if (saved.mode === 'rest') settings.mode = 'rest';
+} catch { /* ohne Speicher gelten die Voreinstellungen */ }
+function saveSettings() {
+  try { localStorage.setItem('sonnenradar', JSON.stringify(settings)); } catch { /* nicht schlimm */ }
+}
+const config = () => ({ ...CONFIG, distanceKm: settings.distanceKm });
+
+let target = null; // zuletzt angefragter Standort, null während der Ortung
+let current = null; // { origin, data, places: [{ …, data }], distanceKm, loadedAt } mit Rohdaten je Ort
 let arrows = [];
+let busy = false; // Ortung oder Abruf läuft
 let request = 0; // verwirft Antworten, die von einer neueren Anfrage überholt wurden
 
-function setStatus(text, retry = null) {
+function setStatus(text, retry = null, loading = false) {
+  busy = loading;
   $('status').textContent = text;
   $('retry').hidden = !retry;
   $('retry').onclick = retry;
 }
 
-/** Sonnenstunden für den ganzen heutigen Tag, je Punkt in dessen Ortszeit. */
-async function fetchSunHours(points) {
+/** Wetterdaten für heute, je Punkt in dessen Ortszeit. */
+async function fetchWeather(points) {
   const params = new URLSearchParams({
     // Zwei Nachkommastellen (rund 1 km) reichen fürs Wetter und schonen die Privatsphäre.
     latitude: points.map((p) => p.lat.toFixed(2)).join(','),
     longitude: points.map((p) => p.lon.toFixed(2)).join(','),
     daily: 'sunshine_duration',
+    hourly: 'sunshine_duration',
     timezone: 'auto',
-    forecast_days: '1',
+    forecast_days: '2', // die Stunde bis Mitternacht steht erst beim Folgetag
   });
   const response = await fetch(`https://api.open-meteo.com/v1/forecast?${params}`);
   if (response.status === 429) throw new Error('Das Abruflimit von Open-Meteo ist erreicht. Bitte später erneut versuchen.');
   if (!response.ok) throw new Error('Die Wetterdaten konnten nicht geladen werden.');
-  const data = await response.json();
-  return [].concat(data).map((d) => {
-    const seconds = d.daily?.sunshine_duration?.[0];
-    return typeof seconds === 'number' ? seconds / 3600 : null;
-  });
+  return [].concat(await response.json());
 }
 
 async function show(origin) {
   const id = ++request;
-  setStatus('Sonnenstunden werden geladen …');
+  const chosen = config();
+  target = origin;
+  setStatus('Sonnenstunden werden geladen …', null, true);
   try {
     const rows = await placeRows;
-    const places = pickPlaces(origin, rows);
-    const [hours, ...others] = await fetchSunHours([origin, ...places]);
+    const places = pickPlaces(origin, rows, chosen);
+    const [data, ...others] = await fetchWeather([origin, ...places]);
     if (id !== request) return;
-    if (hours === null) throw new Error('Für diesen Ort gibt es heute keine Sonnenstunden-Daten.');
+    if (!sunHours(data)) throw new Error('Für diesen Ort gibt es heute keine Sonnenstunden-Daten.');
     const name = origin.name || nearestPlace(origin, rows)?.name || 'Standort';
     current = {
       origin: { ...origin, name },
-      hours,
+      data,
+      distanceKm: chosen.distanceKm,
       loadedAt: Date.now(),
-      places: places
-        .map((p, i) => ({ ...p, hours: others[i], diff: others[i] - hours }))
-        .filter((p) => typeof p.hours === 'number'),
+      places: places.map((p, i) => ({ ...p, data: others[i] })).filter((p) => sunHours(p.data)),
     };
     render();
   } catch (error) {
@@ -101,7 +114,15 @@ function label(point, node, options) {
 }
 
 function render() {
-  const { origin, hours, places } = current;
+  const { origin } = current;
+  const { mode } = settings;
+  const now = Date.now();
+  const hours = sunHours(current.data, now)[mode];
+  const places = current.places.map((p) => {
+    const h = sunHours(p.data, now)[mode];
+    return { ...p, hours: h, diff: h - hours };
+  });
+  const still = mode === 'rest' ? 'noch ' : '';
   layer.clearLayers();
 
   arrows = places.map((p) => ({
@@ -115,13 +136,13 @@ function render() {
   for (const { place: p, node } of arrows) {
     label(p, node, { alt: `${p.name}: ${formatDiff(p.diff)}`, title: p.name })
       .bindPopup(element('div', '', element('b', '', p.name), element('br'),
-        `${formatHours(p.hours)} Sonne heute`, element('br'), `${Math.round(p.km)} km Luftlinie`));
+        `${still}${formatHours(p.hours)} Sonne heute`, element('br'), `${Math.round(p.km)} km Luftlinie`));
   }
-  label(origin, element('div', 'center', element('b', '', formatHours(hours)), element('span', '', 'Sonne heute')), {
+  label(origin, element('div', 'center', element('b', '', formatHours(hours)), element('span', '', mode === 'rest' ? 'Sonne übrig' : 'Sonne heute')), {
     interactive: false, keyboard: false, zIndexOffset: 1000,
   });
 
-  setStatus(`${origin.name}: ${formatHours(hours)} Sonne heute. ${summary(places)}`);
+  setStatus(`${origin.name}: ${still}${formatHours(hours)} Sonne heute. ${summary(hours, places, mode, { ...CONFIG, distanceKm: current.distanceKm })}`);
   fit();
   drawArrows();
 }
@@ -129,10 +150,14 @@ function render() {
 /** Zoomt so, dass der Standort genau in der Mitte bleibt und alle Orte sichtbar sind. */
 function fit() {
   const { origin, places } = current;
-  const top = $('search').getBoundingClientRect().bottom + 34;
-  const bottom = map.getSize().y - $('panel').getBoundingClientRect().top + 34;
   const size = map.getSize();
-  const halfX = size.x / 2 - 52;
+  const panel = $('panel').getBoundingClientRect();
+  // Im Querformat auf dem Handy stehen Suche und Infokarte links neben der Karte (siehe style.css).
+  const docked = matchMedia('(max-height: 520px) and (min-width: 640px)').matches;
+  const top = docked ? 26 : $('search').getBoundingClientRect().bottom + 34;
+  const bottom = docked ? 40 : size.y - panel.top + 34;
+  const left = docked ? panel.right : 0;
+  const halfX = (size.x - left) / 2 - 52;
   const halfY = (size.y - top - bottom) / 2;
   const at = map.project([origin.lat, origin.lon], 0);
   let scale = Infinity;
@@ -142,7 +167,7 @@ function fit() {
   }
   const zoom = Number.isFinite(scale) && scale > 0 ? Math.log2(scale) : 8;
   // Mitte des freien Bereichs zwischen Suchfeld und Infokarte statt Mitte des Fensters.
-  const center = map.project([origin.lat, origin.lon], zoom).add([0, (bottom - top) / 2]);
+  const center = map.project([origin.lat, origin.lon], zoom).add([-left / 2, (bottom - top) / 2]);
   map.setView(map.unproject(center, zoom), zoom, { animate: false });
 }
 
@@ -197,9 +222,14 @@ map.on('resize', () => { if (current) { fit(); drawArrows(); } });
 
 function locate() {
   const id = ++request;
-  const failed = (text) => { if (id === request) setStatus(text, locate); };
+  target = null;
+  const failed = (text) => {
+    if (id !== request) return;
+    target = current?.origin ?? null;
+    setStatus(text, locate);
+  };
   if (!navigator.geolocation) return failed('Dein Browser kennt keinen Standort. Suche oben einen Ort.');
-  setStatus('Standort wird ermittelt …');
+  setStatus('Standort wird ermittelt …', null, true);
   navigator.geolocation.getCurrentPosition(
     ({ coords }) => { if (id === request) show({ lat: coords.latitude, lon: coords.longitude, gps: true }); },
     (error) => failed(error.code === error.PERMISSION_DENIED
@@ -254,12 +284,35 @@ $('search').addEventListener('submit', (event) => {
 });
 map.on('click', () => { $('results').hidden = true; });
 
+$('distance').value = settings.distanceKm;
+const showDistance = () => { $('distance-value').textContent = `${$('distance').value} km`; };
+showDistance();
+$('distance').addEventListener('input', showDistance);
+let distanceTimer;
+$('distance').addEventListener('change', () => {
+  settings.distanceKm = Number($('distance').value);
+  saveSettings();
+  // Mit den Pfeiltasten kommen viele Änderungen kurz nacheinander.
+  clearTimeout(distanceTimer);
+  distanceTimer = setTimeout(() => { if (target) show(target); }, 300);
+});
+
+for (const radio of document.querySelectorAll('input[name=mode]')) {
+  radio.checked = radio.value === settings.mode;
+  radio.addEventListener('change', () => {
+    settings.mode = radio.value;
+    saveSettings();
+    // Beide Werte sind schon geladen. Läuft gerade eine Anfrage, zeichnet sie selbst neu.
+    if (current && !busy) render();
+  });
+}
+
 // Beim Zurückkehren in die App veraltete Werte (oder die von gestern) erneuern.
 document.addEventListener('visibilitychange', () => {
   if (document.hidden || !current) return;
   const stale = Date.now() - current.loadedAt > REFRESH_AFTER_MS
     || new Date(current.loadedAt).toDateString() !== new Date().toDateString();
-  if (stale) { if (current.origin.gps) locate(); else show(current.origin); }
+  if (stale) { if (current.origin.gps) locate(); else show(current.origin); } else if (settings.mode === 'rest' && !busy) render();
 });
 
 locate();

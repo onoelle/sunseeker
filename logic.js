@@ -1,8 +1,8 @@
 // Reine Rechenlogik ohne DOM und Netzwerk, siehe test/logic.test.js.
 
 export const CONFIG = {
-  distanceKm: 100, // Zielentfernung (Luftlinie)
-  toleranceKm: 20, // erlaubte Abweichung davon
+  distanceKm: 100, // voreingestellte Zielentfernung (Luftlinie)
+  tolerance: 0.2, // erlaubte Abweichung davon als Anteil
   directions: 8, // Anzahl der Himmelsrichtungen
   weakHours: 0.5, // ab hier farbig (blass)
   strongHours: 2, // ab hier kräftig
@@ -37,12 +37,13 @@ const angleBetween = (a, b) => Math.abs(((a - b + 540) % 360) - 180);
  */
 export function pickPlaces(origin, rows, config = CONFIG) {
   const sector = 360 / config.directions;
-  const maxLat = (config.distanceKm + config.toleranceKm) / 111;
+  const toleranceKm = config.distanceKm * config.tolerance;
+  const maxLat = (config.distanceKm + toleranceKm) / 111;
   const candidates = [];
   for (const [name, lat, lon, population] of rows) {
     if (Math.abs(lat - origin.lat) > maxLat) continue;
     const km = distanceKm(origin, { lat, lon });
-    if (Math.abs(km - config.distanceKm) > config.toleranceKm) continue;
+    if (Math.abs(km - config.distanceKm) > toleranceKm) continue;
     const deg = bearing(origin, { lat, lon });
     candidates.push({ name, lat, lon, population, km, bearing: deg, sector: Math.round(deg / sector) % config.directions });
   }
@@ -68,6 +69,25 @@ export function nearestPlace(origin, rows) {
   return best;
 }
 
+/**
+ * Sonnenstunden eines Ortes für heute aus einer Open-Meteo-Antwort: ganzer Tag und ab jetzt.
+ * Jeder Stundenwert zählt die Sekunden der vorangegangenen Stunde, der Wert für 14:00 also 13 bis 14 Uhr.
+ * Die angebrochene Stunde zählt anteilig.
+ */
+export function sunHours(data, now = Date.now()) {
+  const day = data.daily?.sunshine_duration?.[0];
+  const times = data.hourly?.time;
+  const values = data.hourly?.sunshine_duration;
+  if (typeof day !== 'number' || !times || !values) return null;
+  const HOUR = 3600 * 1000;
+  let rest = 0;
+  for (let i = 1; i <= 24 && i < times.length; i++) {
+    const end = Date.parse(`${times[i]}Z`) - data.utc_offset_seconds * 1000;
+    rest += (values[i] || 0) * Math.min(1, Math.max(0, (end - now) / HOUR));
+  }
+  return { day: day / 3600, rest: rest / 3600 };
+}
+
 const PALE_YELLOW = [255, 236, 158];
 const STRONG_YELLOW = [255, 179, 0];
 const PALE_BLUE = [190, 216, 248];
@@ -88,19 +108,22 @@ export function arrowColor(diffHours, config = CONFIG) {
 
 const format = (n) => n.toFixed(1).replace('.', ',');
 
-export const formatHours = (hours) => `${format(roundTenth(hours))} h`;
+export const formatHours = (hours) => `${format(roundTenth(hours))}\u00a0h`;
 
 export function formatDiff(diffHours) {
   const r = roundTenth(diffHours);
-  if (r === 0) return '±0 h';
-  return `${r > 0 ? '+' : '−'}${format(Math.abs(r))} h`;
+  if (r === 0) return '±0\u00a0h';
+  return `${r > 0 ? '+' : '−'}${format(Math.abs(r))}\u00a0h`;
 }
 
-export function summary(places, config = CONFIG) {
+export function summary(hours, places, mode = 'day', config = CONFIG) {
   if (!places.length) return 'Im Umkreis wurden keine Orte gefunden.';
+  if (mode === 'rest' && [hours, ...places.map((p) => p.hours)].every((h) => roundTenth(h) === 0)) {
+    return 'Auch im Umkreis scheint heute keine Sonne mehr.';
+  }
   const best = places.reduce((a, b) => (b.diff > a.diff ? b : a));
   if (roundTenth(best.diff) < config.weakHours) {
     return `Losfahren lohnt sich heute nicht: Rund ${config.distanceKm} km entfernt ist es nirgends deutlich sonniger.`;
   }
-  return `Am sonnigsten: ${best.name} mit ${formatHours(best.hours)} (${formatDiff(best.diff)}).`;
+  return `Am sonnigsten: ${best.name} mit ${mode === 'rest' ? 'noch ' : ''}${formatHours(best.hours)} (${formatDiff(best.diff)}).`;
 }
