@@ -5,6 +5,7 @@ Zeigt auf einer Karte die Sonnenstunden für heute am eigenen Standort und, wie 
 - Gelber Pfeil: mehr Sonne. Blauer Pfeil: weniger. Blass ab 0,5 h, kräftig ab 2 h Unterschied, darunter grau.
 - Umschaltbar: Sonnenstunden für den ganzen Tag oder nur die ab jetzt verbleibenden (die angebrochene Stunde zählt anteilig, Fahrzeit wird nicht abgezogen).
 - Die Entfernung ist von 20 bis 500 km einstellbar, voreingestellt sind 100 km. Beide Einstellungen merkt sich der Browser.
+- Richtungsansicht: Die acht Knöpfe um den Standort zeigen nur noch Orte in dieser Himmelsrichtung und den beiden benachbarten, bis zu 8 Stück in etwa 60 bis 160 % der eingestellten Entfernung. Der Standort rückt dabei an den Rand.
 - Zoom-Modus: Doppelklick oder Doppeltippen auf einen Ort oder die Karte zeigt die Sonnenstunden der Orte im Umkreis von 20 km (ab 2.000 Einwohnern, höchstens 16). Zurück geht es über die Schaltfläche oder Esc.
 - Je Himmelsrichtung wird der größte Ort in etwa dieser Entfernung (Luftlinie, ±20 %, mindestens ±8 km) gewählt (Europa, ab 5.000 Einwohnern), mit etwas Abstand zu den Nachbarrichtungen. Gibt es keinen, entfällt der Pfeil.
 

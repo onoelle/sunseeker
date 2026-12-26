@@ -6,6 +6,8 @@ export const CONFIG = {
   minToleranceKm: 8, // … mindestens aber so viel, sonst fehlen bei kurzen Entfernungen Orte
   nearbyKm: 20, // Umkreis im Zoom-Modus
   nearbyMax: 16, // höchstens so viele Orte im Zoom-Modus
+  focusMax: 8, // so viele Orte in der Richtungsansicht
+  focusRange: [0.6, 1.6], // Entfernungen in der Richtungsansicht als Anteil der eingestellten
   directions: 8, // Anzahl der Himmelsrichtungen
   weakHours: 0.5, // ab hier farbig (blass)
   strongHours: 2, // ab hier kräftig
@@ -74,6 +76,34 @@ export function pickNearby(center, rows, fits, config = CONFIG) {
     const km = distanceKm(center, { lat, lon });
     const place = { name, lat, lon, population, km };
     if (km <= config.nearbyKm && fits(place, chosen)) chosen.push(place);
+  }
+  return chosen;
+}
+
+export const DIRECTIONS = ['Norden', 'Nordosten', 'Osten', 'Südosten', 'Süden', 'Südwesten', 'Westen', 'Nordwesten'];
+
+/** Punkt in gegebener Richtung und Entfernung (genähert, reicht für den Kartenausschnitt). */
+export function pointAt({ lat, lon }, deg, km) {
+  return {
+    lat: lat + (km * Math.cos(deg * RAD)) / 111,
+    lon: lon + (km * Math.sin(deg * RAD)) / (111 * Math.cos(lat * RAD)),
+  };
+}
+
+/**
+ * Orte für die Richtungsansicht: gewählte Himmelsrichtung samt beiden Nachbarn, größte zuerst.
+ * @param fits Prüft, ob Schild und Pfeil des Ortes neben den schon gewählten Platz haben
+ */
+export function pickInDirection(origin, rows, deg, fits, config = CONFIG) {
+  const [min, max] = config.focusRange.map((share) => share * config.distanceKm);
+  const chosen = [];
+  for (const [name, lat, lon, population] of rows) {
+    if (chosen.length >= config.focusMax) break;
+    if (Math.abs(lat - origin.lat) > max / 111) continue;
+    const km = distanceKm(origin, { lat, lon });
+    if (km < min || km > max) continue;
+    const place = { name, lat, lon, population, km, bearing: bearing(origin, { lat, lon }) };
+    if (angleBetween(place.bearing, deg) <= 540 / config.directions && fits(place, chosen)) chosen.push(place);
   }
   return chosen;
 }
@@ -147,12 +177,14 @@ export function summary(hours, places, mode = 'day', config = CONFIG) {
   return `Am sonnigsten: ${best.name} mit ${mode === 'rest' ? 'noch ' : ''}${formatHours(best.hours)} (${formatDiff(best.diff)}).`;
 }
 
-export function nearbySummary(hours, places, mode = 'day', config = CONFIG) {
-  if (!places.length) return 'Im Umkreis wurden keine weiteren Orte gefunden.';
+/** Zusammenfassung für Umkreis und Richtungsansicht, where z. B. „im Umkreis“ oder „Richtung Süden“. */
+export function nearbySummary(hours, places, mode = 'day', where = 'im Umkreis', config = CONFIG) {
+  const Where = where[0].toUpperCase() + where.slice(1);
+  if (!places.length) return `${Where} wurden keine weiteren Orte gefunden.`;
   if (mode === 'rest' && [hours, ...places.map((p) => p.hours)].every((h) => roundTenth(h) === 0)) {
-    return 'Auch im Umkreis scheint heute keine Sonne mehr.';
+    return `${Where} scheint heute keine Sonne mehr.`;
   }
   const best = places.reduce((a, b) => (b.diff > a.diff ? b : a));
-  if (roundTenth(best.diff) < config.weakHours) return 'Im Umkreis ist es nirgends deutlich sonniger.';
-  return `Am sonnigsten: ${best.name} mit ${mode === 'rest' ? 'noch ' : ''}${formatHours(best.hours)}.`;
+  if (roundTenth(best.diff) < config.weakHours) return `${Where} ist es nirgends deutlich sonniger.`;
+  return `Am sonnigsten ${where}: ${best.name} mit ${mode === 'rest' ? 'noch ' : ''}${formatHours(best.hours)}.`;
 }

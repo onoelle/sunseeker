@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { CONFIG, arrowColor, bearing, distanceKm, formatDiff, nearbySummary, pickNearby, pickPlaces, summary, sunHours } from '../logic.js';
+import { CONFIG, arrowColor, bearing, distanceKm, formatDiff, nearbySummary, pickInDirection, pickNearby, pickPlaces, summary, sunHours } from '../logic.js';
 
 const rows = JSON.parse(readFileSync(new URL('../data/places.json', import.meta.url)));
 const berlin = { lat: 52.52, lon: 13.405 };
@@ -91,4 +91,17 @@ test('Zoom-Modus: größte Orte im Umkreis, begrenzt, ohne Platz entfällt der O
   assert.match(nearbySummary(1, [{ name: 'B', diff: 1, hours: 2 }]), /B mit 2,0\sh/);
   assert.match(nearbySummary(1, [{ name: 'B', diff: 0.1, hours: 1.1 }]), /nirgends deutlich/);
   assert.match(nearbySummary(0, [{ name: 'B', diff: 0, hours: 0 }], 'rest'), /keine Sonne mehr/);
+});
+
+test('Richtungsansicht: nur gewählte Richtung und Nachbarn, höchstens acht Orte', () => {
+  const kassel = { lat: 51.316, lon: 9.497 };
+  for (const deg of [0, 45, 90, 135, 180, 225, 270, 315]) {
+    const places = pickInDirection(kassel, rows, deg, () => true);
+    assert.equal(places.length, CONFIG.focusMax);
+    for (const p of places) {
+      assert.ok(Math.abs(((p.bearing - deg + 540) % 360) - 180) <= 67.5, `${deg}: ${p.name}`);
+      assert.ok(p.km >= 60 && p.km <= 160, p.name);
+    }
+  }
+  assert.match(nearbySummary(1, [{ name: 'B', diff: 0, hours: 1 }], 'day', 'Richtung Süden'), /^Richtung Süden ist es nirgends/);
 });

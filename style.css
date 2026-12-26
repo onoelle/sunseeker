@@ -41,6 +41,11 @@ body { font: 16px/1.4 system-ui, sans-serif; color: var(--ink); }
 .place { max-width: 92px; padding: 3px 8px; border-radius: 9px; background: var(--card); box-shadow: var(--shadow); line-height: 1.2; }
 .place b { display: block; font-size: 16px; white-space: nowrap; }
 .place span { display: block; overflow: hidden; font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.compass button { position: absolute; top: 50%; left: 50%; width: 30px; height: 30px; margin: -15px; padding: 0; border: 0; border-radius: 50%; color: #1158cc; background: #fff; box-shadow: 0 1px 4px rgba(20, 30, 45, .35); cursor: pointer; transform: rotate(var(--deg)) translateY(-64px); }
+.compass button::after { content: ""; position: absolute; inset: -5px; border-radius: 50%; } /* größere Tippfläche */
+.compass button:hover { background: #e3edfb; }
+.compass button[aria-pressed=true] { color: #fff; background: #1158cc; }
+.compass svg { display: block; width: 16px; margin: auto; }
 .place { cursor: pointer; }
 .place.near { border-bottom: 4px solid; }
 .leaflet-popup-content button { margin-top: 8px; padding: 7px 10px; font: inherit; font-weight: 600; color: #fff; border: 0; border-radius: 8px; background: #1158cc; cursor: pointer; }
@@ -48,9 +53,10 @@ body { font: 16px/1.4 system-ui, sans-serif; color: var(--ink); }
 .leaflet-control-attribution { font-size: 11px; }
 
 @media (max-width: 480px), (max-height: 520px) {
-  .center { width: 76px; height: 76px; }
-  .center b { font-size: 19px; }
-  .center span { font-size: 10.5px; }
+  .center { width: 72px; height: 72px; }
+  .center b { font-size: 18px; }
+  .center span { font-size: 10px; }
+  .compass button { width: 26px; height: 26px; margin: -13px; transform: rotate(var(--deg)) translateY(-51px); }
   .place { max-width: 84px; padding: 2px 6px; }
   .place b { font-size: 14px; }
   .place span { font-size: 11px; }

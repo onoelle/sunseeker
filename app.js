@@ -1,8 +1,8 @@
 /* global L */
 import {
-  CONFIG, arrowColor, formatDiff, formatHours, nearbySummary, nearestPlace, pickNearby, pickPlaces, summary,
-  sunHours,
-} from './logic.js?v=3';
+  CONFIG, DIRECTIONS, arrowColor, formatDiff, formatHours, nearbySummary, nearestPlace, pickInDirection,
+  pickNearby, pickPlaces, pointAt, summary, sunHours,
+} from './logic.js?v=4';
 
 const $ = (id) => document.getElementById(id);
 const REFRESH_AFTER_MS = 60 * 60 * 1000;
@@ -53,6 +53,7 @@ const config = () => ({ ...CONFIG, distanceKm: settings.distanceKm });
 
 let target = null; // zuletzt angefragter Standort, null während der Ortung
 let current = null; // { origin, data, places: [{ …, data }], distanceKm, loadedAt } mit Rohdaten je Ort
+let focus = null; // Richtungsansicht: wie current, dazu direction (Index in DIRECTIONS); sonst null
 let near = null; // Zoom-Modus: wie current, aber mit den Orten im Umkreis; sonst null
 let labels = []; // { place, node, polygon } der gezeichneten Orte, ohne Pfeil im Zoom-Modus
 let busy = false; // Ortung oder Abruf läuft
@@ -102,6 +103,7 @@ async function show(origin) {
       places: places.map((p, i) => ({ ...p, data: others[i] })).filter((p) => sunHours(p.data)),
     };
     near = null;
+    focus = null;
     render();
   } catch (error) {
     if (id === request) showError(error, () => show(origin));
@@ -123,15 +125,13 @@ async function showNear(point) {
     const { zoom } = viewport(point, circlePoints(point));
     const at = map.project([point.lat, point.lon], zoom);
     const pixel = (p) => map.project([p.lat, p.lon], zoom).subtract(at);
-    // Geschätzte halbe Schildbreite; kleine Überlappungen löst spreadLabels.
-    const half = (p) => Math.min(42, 8 + Math.max(18, p.name.length * 3.1));
     const circle = document.querySelector('.center').offsetWidth / 2 + 3;
     const fits = (place, chosen) => {
       const a = pixel(place);
-      if (Math.abs(a.x) < half(place) + circle && Math.abs(a.y) < 20 + circle) return false;
+      if (Math.abs(a.x) < halfWidth(place) + circle && Math.abs(a.y) < 20 + circle) return false;
       return chosen.every((p) => {
         const b = pixel(p);
-        return Math.abs(a.x - b.x) > half(place) + half(p) + 3 || Math.abs(a.y - b.y) > 38;
+        return Math.abs(a.x - b.x) > halfWidth(place) + halfWidth(p) + 3 || Math.abs(a.y - b.y) > 38;
       });
     };
     const places = pickNearby(point, rows, fits);
@@ -150,20 +150,87 @@ async function showNear(point) {
   }
 }
 
-function closeNear() {
-  request++;
-  near = null;
-  if (isStale(current)) refresh(); else render();
+/** Geschätzte halbe Schildbreite vor dem Zeichnen; kleine Überlappungen löst spreadLabels. */
+const halfWidth = (p) => Math.min(42, 8 + Math.max(20, p.name.length * 3.1));
+
+/** Richtungsansicht: nur Orte in der gewählten Himmelsrichtung und ihren beiden Nachbarn. */
+async function showFocus(direction) {
+  const id = ++request;
+  const chosen = config();
+  const { origin } = current;
+  const deg = direction * (360 / DIRECTIONS.length);
+  map.closePopup();
+  const area = freeArea();
+  if (!focus) area.bottom -= 40; // die Zeile mit „Zurück“ kommt noch dazu
+  const view = focusViewport(origin, deg, chosen.distanceKm, area);
+  setStatus(`Orte Richtung ${DIRECTIONS[direction]} werden geladen …`, null, true);
+  try {
+    const rows = await allRows();
+    const places = pickInDirection(origin, rows, deg, focusFits(origin, view, area), chosen);
+    const [data, ...others] = await fetchWeather([origin, ...places]);
+    if (id !== request) return;
+    if (!sunHours(data)) throw new Error('Für diesen Ort gibt es heute keine Sonnenstunden-Daten.');
+    near = null;
+    focus = {
+      origin,
+      direction,
+      data,
+      distanceKm: chosen.distanceKm,
+      loadedAt: Date.now(),
+      zoom: view.zoom,
+      size: String(map.getSize()),
+      places: places.map((p, i) => ({ ...p, data: others[i] })).filter((p) => sunHours(p.data)),
+    };
+    render();
+  } catch (error) {
+    if (id === request) showError(error, () => showFocus(direction));
+  }
 }
-$('back').addEventListener('click', closeNear);
-document.addEventListener('keydown', (event) => { if (event.key === 'Escape' && near) closeNear(); });
+
+/** Platzprüfung für die Richtungsansicht: Schilder im Bild, kein Schild auf einem anderen oder auf dessen Pfeil. */
+function focusFits(origin, { zoom, at }, area) {
+  const from = map.project([origin.lat, origin.lon], zoom);
+  const box = (p) => {
+    const { x, y } = map.project([p.lat, p.lon], zoom).subtract(from);
+    return { x, y, w: halfWidth(p) + 2, h: 22 };
+  };
+  const ring = compassRadius();
+  // Liegt die Strecke vom Standort zu b auf dem Schild a? Abtasten genügt bei diesen Größen.
+  const covers = (a, b) => {
+    for (let t = 0.1; t < 1; t += 0.05) {
+      if (Math.abs(b.x * t - a.x) < a.w + 4 && Math.abs(b.y * t - a.y) < a.h + 4) return true;
+    }
+    return false;
+  };
+  return (place, chosen) => {
+    const a = box(place);
+    if (at.x + a.x - a.w < area.left || at.x + a.x + a.w > area.right
+      || at.y + a.y - a.h < area.top || at.y + a.y + a.h > area.bottom) return false;
+    // Zwischen Kompass und Schild muss ein Pfeil passen.
+    const gap = Math.hypot(Math.max(0, Math.abs(a.x) - a.w), Math.max(0, Math.abs(a.y) - a.h));
+    if (gap < ring + 24) return false;
+    return chosen.every((p) => {
+      const b = box(p);
+      const apart = Math.abs(a.x - b.x) > a.w + b.w || Math.abs(a.y - b.y) > a.h + b.h;
+      return apart && !covers(a, b) && !covers(b, a);
+    });
+  };
+}
+
+/** Eine Ebene zurück: vom Umkreis zur vorherigen Ansicht, von der Richtung zur Übersicht. */
+function back() {
+  request++;
+  map.closePopup();
+  if (near) near = null; else focus = null;
+  render();
+  const view = focus ?? current;
+  if (isStale(view) || view.distanceKm !== settings.distanceKm) refresh();
+}
+$('back').addEventListener('click', back);
+document.addEventListener('keydown', (event) => { if (event.key === 'Escape' && (near || focus)) back(); });
 
 /** Himmelsrichtungen auf dem Rand des Umkreises, damit er ganz ins Bild passt. */
-function circlePoints({ lat, lon }) {
-  const dLat = CONFIG.nearbyKm / 111;
-  const dLon = dLat / Math.cos((lat * Math.PI) / 180);
-  return [{ lat: lat + dLat, lon }, { lat: lat - dLat, lon }, { lat, lon: lon + dLon }, { lat, lon: lon - dLon }];
-}
+const circlePoints = (point) => [0, 90, 180, 270].map((deg) => pointAt(point, deg, CONFIG.nearbyKm));
 
 function element(tag, className, ...children) {
   const node = document.createElement(tag);
@@ -210,8 +277,32 @@ function placePopup(p, still) {
     `${Math.round(p.km)} km Luftlinie`, element('br'), button);
 }
 
+/** Acht Knöpfe rund um den Standort, die in ihre Himmelsrichtung zeigen. */
+function compass() {
+  const buttons = DIRECTIONS.map((name, i) => {
+    const button = element('button');
+    const active = focus?.direction === i;
+    button.type = 'button';
+    button.title = active ? 'Zurück zur Übersicht' : `Richtung ${name} zeigen`;
+    button.setAttribute('aria-label', `Richtung ${name}`);
+    button.setAttribute('aria-pressed', active);
+    button.style.setProperty('--deg', `${i * (360 / DIRECTIONS.length)}deg`);
+    button.innerHTML = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 10.5 8 6l4.5 4.5"/></svg>';
+    button.addEventListener('click', () => { if (active) back(); else showFocus(i); });
+    L.DomEvent.disableClickPropagation(button);
+    return button;
+  });
+  return element('div', 'compass', ...buttons);
+}
+
+/** Radius der Mitte samt Kompass; gilt auch, wenn der Kompass im Umkreis-Zoom gerade fehlt. */
+function compassRadius() {
+  const button = document.querySelector('.compass button');
+  return document.querySelector('.center').offsetWidth / 2 + (button ? button.offsetWidth + 5 : 0);
+}
+
 function render() {
-  const view = near ?? current;
+  const view = near ?? focus ?? current;
   const { origin } = view;
   const { mode } = settings;
   const now = Date.now();
@@ -250,36 +341,98 @@ function render() {
     onTap(marker, open, () => showNear(p));
     marker.on('keypress', (event) => { if (event.originalEvent.key === 'Enter') open(); });
   }
-  const center = label(origin, element('div', 'center', element('b', '', formatHours(hours)), element('span', '', mode === 'rest' ? 'Sonne übrig' : 'Sonne heute')), {
+  const middle = element('div', 'center', element('b', '', formatHours(hours)), element('span', '', mode === 'rest' ? 'Sonne übrig' : 'Sonne heute'));
+  if (!near) middle.append(compass());
+  const center = label(origin, middle, {
     keyboard: false, zIndexOffset: 1000,
   });
   onTap(center, null, () => { if (!near) showNear(origin); });
 
   for (const id of ['distance', 'distance-value']) $(id).hidden = Boolean(near);
   document.querySelector('label[for=distance]').hidden = Boolean(near);
-  $('back').hidden = !near;
-  setStatus(near
-    ? `Rund um ${origin.name}: ${still}${formatHours(hours)} Sonne heute. ${nearbySummary(hours, places, mode)}`
-    : `${origin.name}: ${still}${formatHours(hours)} Sonne heute. ${summary(hours, places, mode, { ...CONFIG, distanceKm: view.distanceKm })}`);
+  $('back').hidden = !near && !focus;
+  $('back').textContent = near && focus ? `‹ Zurück zu Richtung ${DIRECTIONS[focus.direction]}` : '‹ Zurück zur Übersicht';
+  const own = `${near ? 'Rund um ' : ''}${origin.name}: ${still}${formatHours(hours)} Sonne heute.`;
+  if (near) setStatus(`${own} ${nearbySummary(hours, places, mode)}`);
+  else if (focus) setStatus(`${own} ${nearbySummary(hours, places, mode, `Richtung ${DIRECTIONS[focus.direction]}`)}`);
+  else setStatus(`${own} ${summary(hours, places, mode, { ...CONFIG, distanceKm: view.distanceKm })}`);
   fit();
   drawArrows();
 }
 
 function fit() {
-  const { origin, places } = near ?? current;
-  const { center, zoom } = viewport(origin, near ? circlePoints(origin) : places);
+  const { origin, places, direction, distanceKm } = near ?? focus ?? current;
+  let view;
+  if (focus && !near) {
+    // Bei unveränderter Fenstergröße nicht näher heran als bei der Auswahl, sonst ragen Schilder hinaus.
+    const maxZoom = focus.size === String(map.getSize()) ? focus.zoom : undefined;
+    view = focusViewport(origin, direction * (360 / DIRECTIONS.length), distanceKm, freeArea(), maxZoom);
+  } else {
+    view = viewport(origin, near ? circlePoints(origin) : places);
+  }
+  const { center, zoom } = view;
   map.setView(center, zoom, { animate: false });
+}
+
+/** Von Suchfeld und Infokarte unverdeckter Teil der Karte in Pixeln. */
+function freeArea() {
+  const size = map.getSize();
+  const panel = $('panel').getBoundingClientRect();
+  // Im Querformat auf dem Handy stehen Suche und Infokarte links neben der Karte (siehe style.css).
+  const docked = matchMedia('(max-height: 520px) and (min-width: 640px)').matches;
+  return docked
+    ? { left: panel.right + 6, right: size.x - 6, top: 6, bottom: size.y - 22 }
+    : { left: 6, right: size.x - 6, top: $('search').getBoundingClientRect().bottom + 10, bottom: panel.top - 10 };
+}
+
+/**
+ * Ausschnitt für die Richtungsansicht: Der Standort rückt an den Rand, der gewählten Richtung gegenüber.
+ * Sichtbar bleiben müssen die eingestellte Entfernung in beiden Nachbarrichtungen und etwas mehr geradeaus.
+ * @returns zoom, center und at (Lage des Standorts im Fenster in Pixeln)
+ */
+function focusViewport(origin, deg, distanceKm, area, maxZoom = map.getMaxZoom()) {
+  const points = [pointAt(origin, deg, distanceKm * 1.2), pointAt(origin, deg - 45, distanceKm), pointAt(origin, deg + 45, distanceKm)];
+  const ring = compassRadius();
+  const width = area.right - area.left;
+  const height = area.bottom - area.top;
+  const extent = (zoom) => {
+    const from = map.project([origin.lat, origin.lon], zoom);
+    const box = { left: -ring, right: ring, top: -ring, bottom: ring };
+    for (const p of points) {
+      const { x, y } = map.project([p.lat, p.lon], zoom).subtract(from);
+      box.left = Math.min(box.left, x - 44);
+      box.right = Math.max(box.right, x + 44);
+      box.top = Math.min(box.top, y - 24);
+      box.bottom = Math.max(box.bottom, y + 24);
+    }
+    return box;
+  };
+  let low = map.getMinZoom();
+  let high = maxZoom;
+  for (let i = 0; i < 20; i++) {
+    const zoom = (low + high) / 2;
+    const box = extent(zoom);
+    if (box.right - box.left <= width && box.bottom - box.top <= height) low = zoom; else high = zoom;
+  }
+  const box = extent(low);
+  // Übriger Platz liegt vor dem Standort in Blickrichtung, quer dazu wird er gleich verteilt.
+  const rad = (deg * Math.PI) / 180;
+  const share = { x: 0.5 - 0.5 * Math.sign(Math.round(Math.sin(rad) * 10)), y: 0.5 + 0.5 * Math.sign(Math.round(Math.cos(rad) * 10)) };
+  const at = L.point(
+    area.left + (width - (box.right - box.left)) * share.x - box.left,
+    area.top + (height - (box.bottom - box.top)) * share.y - box.top,
+  );
+  const center = map.project([origin.lat, origin.lon], low).add(map.getSize().divideBy(2)).subtract(at);
+  return { zoom: low, center: map.unproject(center, low), at };
 }
 
 /** Ausschnitt, in dem der Punkt genau in der Mitte liegt und alle Orte sichtbar sind. */
 function viewport(origin, places) {
   const size = map.getSize();
-  const panel = $('panel').getBoundingClientRect();
-  // Im Querformat auf dem Handy stehen Suche und Infokarte links neben der Karte (siehe style.css).
-  const docked = matchMedia('(max-height: 520px) and (min-width: 640px)').matches;
-  const top = docked ? 26 : $('search').getBoundingClientRect().bottom + 34;
-  const bottom = docked ? 40 : size.y - panel.top + 34;
-  const left = docked ? panel.right : 0;
+  const area = freeArea();
+  const top = area.top + 24;
+  const bottom = size.y - area.bottom + 24;
+  const left = area.left - 6;
   const halfX = (size.x - left) / 2 - 52;
   const halfY = (size.y - top - bottom) / 2;
   const at = map.project([origin.lat, origin.lon], 0);
@@ -294,11 +447,29 @@ function viewport(origin, places) {
   return { center: map.unproject(center, zoom), zoom };
 }
 
-/** Schiebt überlappende Schilder senkrecht auseinander, denn auf dem Handy ist die Breite knapp. */
-function spreadLabels() {
-  const boxes = labels.map(({ place, node }) => {
-    const { x, y } = map.latLngToLayerPoint([place.lat, place.lon]);
-    return { node, x, y, y0: y, w: node.offsetWidth, h: node.offsetHeight };
+/** Abstand vom Schildmittelpunkt zum Schildrand in Richtung u. */
+const edgeDistance = (node, u) => Math.min(
+  node.offsetWidth / 2 / Math.abs(u.x || 1e-9),
+  node.offsetHeight / 2 / Math.abs(u.y || 1e-9),
+);
+
+/**
+ * Rückt Schilder so weit vom Standort ab, dass ein Pfeil dazwischen passt, und schiebt
+ * überlappende senkrecht auseinander, denn auf dem Handy ist die Breite knapp.
+ * @returns Verschiebung je Schild in Pixeln
+ */
+function spreadLabels(from, start) {
+  const boxes = labels.map(({ place, node, polygon }) => {
+    const p = map.latLngToLayerPoint([place.lat, place.lon]);
+    let { x, y } = p;
+    if (polygon) {
+      const length = p.distanceTo(from) || 1;
+      const u = p.subtract(from).divideBy(length);
+      const push = Math.max(0, start + 20 + edgeDistance(node, u) - length);
+      x += u.x * push;
+      y += u.y * push;
+    }
+    return { node, x, y, x0: p.x, y0: p.y, w: node.offsetWidth, h: node.offsetHeight };
   });
   for (let round = 0; round < 30; round++) {
     let moved = false;
@@ -314,24 +485,29 @@ function spreadLabels() {
     }
     if (!moved) break;
   }
-  for (const b of boxes) b.node.style.top = `${b.y - b.y0}px`;
+  return boxes.map((b) => {
+    b.node.style.left = `${b.x - b.x0}px`;
+    b.node.style.top = `${b.y - b.y0}px`;
+    return L.point(b.x - b.x0, b.y - b.y0);
+  });
 }
 
 /** Pfeile haben feste Pixelbreite und werden deshalb je Zoomstufe neu berechnet. */
 function drawArrows() {
   if (!current) return;
-  spreadLabels();
+  const { origin } = near ?? focus ?? current;
+  const start = compassRadius() + 3;
+  const from = map.latLngToLayerPoint([origin.lat, origin.lon]);
+  const shifts = spreadLabels(from, start);
   if (near) return;
-  const start = document.querySelector('.center').offsetWidth / 2 + 5;
-  const from = map.latLngToLayerPoint([current.origin.lat, current.origin.lon]);
-  for (const { place, node, polygon } of labels) {
+  for (const [i, { place, node, polygon }] of labels.entries()) {
     const to = map.latLngToLayerPoint([place.lat, place.lon]);
     const delta = to.subtract(from);
     const length = Math.hypot(delta.x, delta.y);
     const u = delta.divideBy(length || 1);
     // Vor dem Schild enden: dessen Rand liegt je nach Richtung verschieden weit außen.
-    const labelEdge = Math.min(node.offsetWidth / 2 / Math.abs(u.x || 1e-9), node.offsetHeight / 2 / Math.abs(u.y || 1e-9));
-    const tip = length - labelEdge - 3;
+    const shift = shifts[i].x * u.x + shifts[i].y * u.y;
+    const tip = length + shift - edgeDistance(node, u) - 3;
     if (tip - start < 14) { polygon.setLatLngs([]); continue; }
     const neck = tip - Math.min(20, (tip - start) * 0.6);
     const outline = [[start, 5], [neck, 5], [neck, 13], [tip, 0], [neck, -13], [neck, -5], [start, -5]];
@@ -426,7 +602,9 @@ $('distance').addEventListener('change', () => {
   saveSettings();
   // Mit den Pfeiltasten kommen viele Änderungen kurz nacheinander.
   clearTimeout(distanceTimer);
-  distanceTimer = setTimeout(() => { if (target) show(target); }, 300);
+  distanceTimer = setTimeout(() => {
+    if (focus) showFocus(focus.direction); else if (target) show(target);
+  }, 300);
 });
 
 for (const radio of document.querySelectorAll('input[name=mode]')) {
@@ -444,13 +622,14 @@ function isStale({ loadedAt }) {
 }
 function refresh() {
   if (near) showNear(near.origin);
+  else if (focus) showFocus(focus.direction);
   else if (current.origin.gps) locate();
   else show(current.origin);
 }
 // Beim Zurückkehren in die App veraltete Werte (oder die von gestern) erneuern.
 document.addEventListener('visibilitychange', () => {
   if (document.hidden || !current) return;
-  if (isStale(near ?? current)) refresh(); else if (settings.mode === 'rest' && !busy) render();
+  if (isStale(near ?? focus ?? current)) refresh(); else if (settings.mode === 'rest' && !busy) render();
 });
 
 locate();
