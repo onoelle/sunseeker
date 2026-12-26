@@ -2,7 +2,7 @@
 import {
   CONFIG, DIRECTIONS, arrowColor, formatDiff, formatHours, nearbySummary, nearestPlace, pickInDirection,
   pickNearby, pickPlaces, pointAt, summary, sunHours,
-} from './logic.js?v=4';
+} from './logic.js?v=5';
 
 const $ = (id) => document.getElementById(id);
 const REFRESH_AFTER_MS = 60 * 60 * 1000;
@@ -47,7 +47,9 @@ try {
   if (saved.mode === 'rest') settings.mode = 'rest';
 } catch { /* ohne Speicher gelten die Voreinstellungen */ }
 function saveSettings() {
-  try { localStorage.setItem('sonnenradar', JSON.stringify(settings)); } catch { /* nicht schlimm */ }
+  // „Morgen“ nicht merken: Wer die App neu öffnet, erwartet die Werte von heute.
+  const saved = { ...settings, mode: settings.mode === 'tomorrow' ? 'day' : settings.mode };
+  try { localStorage.setItem('sonnenradar', JSON.stringify(saved)); } catch { /* nicht schlimm */ }
 }
 const config = () => ({ ...CONFIG, distanceKm: settings.distanceKm });
 
@@ -66,7 +68,7 @@ function setStatus(text, retry = null, loading = false) {
   $('retry').onclick = retry;
 }
 
-/** Wetterdaten für heute, je Punkt in dessen Ortszeit. */
+/** Wetterdaten für heute und morgen, je Punkt in dessen Ortszeit. */
 async function fetchWeather(points) {
   const params = new URLSearchParams({
     // Zwei Nachkommastellen (rund 1 km) reichen fürs Wetter und schonen die Privatsphäre.
@@ -75,7 +77,7 @@ async function fetchWeather(points) {
     daily: 'sunshine_duration',
     hourly: 'sunshine_duration',
     timezone: 'auto',
-    forecast_days: '2', // die Stunde bis Mitternacht steht erst beim Folgetag
+    forecast_days: '2',
   });
   const response = await fetch(`https://api.open-meteo.com/v1/forecast?${params}`);
   if (response.status === 429) throw new Error('Das Abruflimit von Open-Meteo ist erreicht. Bitte später erneut versuchen.');
@@ -93,7 +95,7 @@ async function show(origin) {
     const places = pickPlaces(origin, rows, chosen);
     const [data, ...others] = await fetchWeather([origin, ...places]);
     if (id !== request) return;
-    if (!sunHours(data)) throw new Error('Für diesen Ort gibt es heute keine Sonnenstunden-Daten.');
+    if (!sunHours(data)) throw new Error('Für diesen Ort gibt es keine Sonnenstunden-Daten.');
     const name = origin.name || nearestPlace(origin, rows)?.name || 'Standort';
     current = {
       origin: { ...origin, name },
@@ -137,7 +139,7 @@ async function showNear(point) {
     const places = pickNearby(point, rows, fits);
     const [data, ...others] = await fetchWeather([point, ...places]);
     if (id !== request) return;
-    if (!sunHours(data)) throw new Error('Für diesen Ort gibt es heute keine Sonnenstunden-Daten.');
+    if (!sunHours(data)) throw new Error('Für diesen Ort gibt es keine Sonnenstunden-Daten.');
     near = {
       origin: { ...point, name: point.name || nearestPlace(point, rows)?.name || 'diesen Punkt' },
       data,
@@ -169,7 +171,7 @@ async function showFocus(direction) {
     const places = pickInDirection(origin, rows, deg, focusFits(origin, view, area), chosen);
     const [data, ...others] = await fetchWeather([origin, ...places]);
     if (id !== request) return;
-    if (!sunHours(data)) throw new Error('Für diesen Ort gibt es heute keine Sonnenstunden-Daten.');
+    if (!sunHours(data)) throw new Error('Für diesen Ort gibt es keine Sonnenstunden-Daten.');
     near = null;
     focus = {
       origin,
@@ -268,12 +270,12 @@ function onTap(layerOrMap, single, double) {
   });
 }
 
-function placePopup(p, still) {
+function placePopup(p, still, day) {
   const button = element('button', '', `Orte im Umkreis von ${CONFIG.nearbyKm} km`);
   button.type = 'button';
   button.addEventListener('click', () => showNear(p));
   return element('div', '', element('b', '', p.name), element('br'),
-    `${still}${formatHours(p.hours)} Sonne heute (${formatDiff(p.diff)})`, element('br'),
+    `${still}${formatHours(p.hours)} Sonne ${day} (${formatDiff(p.diff)})`, element('br'),
     `${Math.round(p.km)} km Luftlinie`, element('br'), button);
 }
 
@@ -312,6 +314,7 @@ function render() {
     return { ...p, hours: h, diff: h - hours };
   });
   const still = mode === 'rest' ? 'noch ' : '';
+  const day = mode === 'tomorrow' ? 'morgen' : 'heute';
   layer.clearLayers();
 
   if (near) {
@@ -332,7 +335,7 @@ function render() {
   for (const { place: p, node } of labels) {
     if (near) node.style.borderColor = arrowColor(p.diff);
     const marker = label(p, node, { alt: `${p.name}: ${node.firstChild.textContent}`, title: p.name });
-    const open = () => map.openPopup(placePopup(p, still), [p.lat, p.lon], {
+    const open = () => map.openPopup(placePopup(p, still, day), [p.lat, p.lon], {
       offset: [0, -8],
       // Nicht unter Suchfeld oder Infokarte öffnen.
       autoPanPaddingTopLeft: [12, $('search').getBoundingClientRect().bottom + 10],
@@ -341,7 +344,7 @@ function render() {
     onTap(marker, open, () => showNear(p));
     marker.on('keypress', (event) => { if (event.originalEvent.key === 'Enter') open(); });
   }
-  const middle = element('div', 'center', element('b', '', formatHours(hours)), element('span', '', mode === 'rest' ? 'Sonne übrig' : 'Sonne heute'));
+  const middle = element('div', 'center', element('b', '', formatHours(hours)), element('span', '', mode === 'rest' ? 'Sonne übrig' : `Sonne ${day}`));
   if (!near) middle.append(compass());
   const center = label(origin, middle, {
     keyboard: false, zIndexOffset: 1000,
@@ -352,7 +355,7 @@ function render() {
   document.querySelector('label[for=distance]').hidden = Boolean(near);
   $('back').hidden = !near && !focus;
   $('back').textContent = near && focus ? `‹ Zurück zu Richtung ${DIRECTIONS[focus.direction]}` : '‹ Zurück zur Übersicht';
-  const own = `${near ? 'Rund um ' : ''}${origin.name}: ${still}${formatHours(hours)} Sonne heute.`;
+  const own = `${near ? 'Rund um ' : ''}${origin.name}: ${still}${formatHours(hours)} Sonne ${day}.`;
   if (near) setStatus(`${own} ${nearbySummary(hours, places, mode)}`);
   else if (focus) setStatus(`${own} ${nearbySummary(hours, places, mode, `Richtung ${DIRECTIONS[focus.direction]}`)}`);
   else setStatus(`${own} ${summary(hours, places, mode, { ...CONFIG, distanceKm: view.distanceKm })}`);

@@ -119,22 +119,23 @@ export function nearestPlace(origin, rows) {
 }
 
 /**
- * Sonnenstunden eines Ortes für heute aus einer Open-Meteo-Antwort: ganzer Tag und ab jetzt.
+ * Sonnenstunden eines Ortes aus einer Open-Meteo-Antwort: heute (ganzer Tag), heute ab jetzt und morgen.
  * Jeder Stundenwert zählt die Sekunden der vorangegangenen Stunde, der Wert für 14:00 also 13 bis 14 Uhr.
  * Die angebrochene Stunde zählt anteilig.
  */
 export function sunHours(data, now = Date.now()) {
   const day = data.daily?.sunshine_duration?.[0];
+  const tomorrow = data.daily?.sunshine_duration?.[1];
   const times = data.hourly?.time;
   const values = data.hourly?.sunshine_duration;
-  if (typeof day !== 'number' || !times || !values) return null;
+  if (typeof day !== 'number' || typeof tomorrow !== 'number' || !times || !values) return null;
   const HOUR = 3600 * 1000;
   let rest = 0;
   for (let i = 1; i <= 24 && i < times.length; i++) {
     const end = Date.parse(`${times[i]}Z`) - data.utc_offset_seconds * 1000;
     rest += (values[i] || 0) * Math.min(1, Math.max(0, (end - now) / HOUR));
   }
-  return { day: day / 3600, rest: rest / 3600 };
+  return { day: day / 3600, rest: rest / 3600, tomorrow: tomorrow / 3600 };
 }
 
 const PALE_YELLOW = [255, 236, 158];
@@ -172,7 +173,7 @@ export function summary(hours, places, mode = 'day', config = CONFIG) {
   }
   const best = places.reduce((a, b) => (b.diff > a.diff ? b : a));
   if (roundTenth(best.diff) < config.weakHours) {
-    return `Losfahren lohnt sich heute nicht: Rund ${config.distanceKm} km entfernt ist es nirgends deutlich sonniger.`;
+    return `Losfahren lohnt sich ${mode === 'tomorrow' ? 'morgen' : 'heute'} nicht: Rund ${config.distanceKm} km entfernt ist es nirgends deutlich sonniger.`;
   }
   return `Am sonnigsten: ${best.name} mit ${mode === 'rest' ? 'noch ' : ''}${formatHours(best.hours)} (${formatDiff(best.diff)}).`;
 }

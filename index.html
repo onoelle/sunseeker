@@ -10,7 +10,7 @@
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="stylesheet" href="vendor/leaflet.css">
-  <link rel="stylesheet" href="style.css?v=4">
+  <link rel="stylesheet" href="style.css?v=5">
 </head>
 <body>
   <main id="map" aria-label="Karte mit Sonnenstunden"></main>
@@ -34,13 +34,14 @@
       <fieldset>
         <legend>Welche Sonnenstunden zählen?</legend>
         <label><input type="radio" name="mode" value="day" checked><span>Ganzer Tag</span></label>
-        <label><input type="radio" name="mode" value="rest"><span>Verbleibende Sonnenstunden</span></label>
+        <label title="Verbleibende Sonnenstunden von heute"><input type="radio" name="mode" value="rest" aria-label="Verbleibende Sonnenstunden"><span>Verbleibend</span></label>
+        <label><input type="radio" name="mode" value="tomorrow"><span>Morgen</span></label>
       </fieldset>
     </div>
     <div id="legend" aria-hidden="true"><span>weniger Sonne</span><i></i><span>mehr Sonne</span></div>
   </section>
 
   <script src="vendor/leaflet.js"></script>
-  <script type="module" src="app.js?v=4"></script>
+  <script type="module" src="app.js?v=5"></script>
 </body>
 </html>

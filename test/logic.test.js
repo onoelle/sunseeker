@@ -55,6 +55,10 @@ test('Texte', () => {
   assert.match(summary(0, [{ name: 'A', diff: 0, hours: 0 }], 'day'), /lohnt sich heute nicht/);
 });
 
+test('Text für morgen', () => {
+  assert.match(summary(0, [{ name: 'A', diff: 0, hours: 0 }], 'tomorrow'), /lohnt sich morgen nicht/);
+});
+
 test('Entfernung ist einstellbar, der Ring wächst mit', () => {
   for (const distanceKm of [20, 50, 100, 250, 500]) {
     const places = pickPlaces({ lat: 51.316, lon: 9.497 }, rows, { ...CONFIG, distanceKm });
@@ -74,6 +78,7 @@ test('Verbleibende Stunden: vorangegangene Stunde, angebrochene anteilig, Ortsze
   };
   const rest = (utc) => sunHours(data, Date.parse(`2026-12-26T${utc}:00Z`)).rest;
   assert.equal(sunHours(data, 0).day, 3);
+  assert.equal(sunHours(data, 0).tomorrow, 1);
   assert.equal(rest('08:00'), 3);
   assert.equal(rest('11:30'), 2.5);
   assert.equal(rest('13:45'), 0.25);
