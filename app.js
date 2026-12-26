@@ -9,13 +9,21 @@ const REFRESH_AFTER_MS = 60 * 60 * 1000;
 const map = L.map('map', { zoomControl: false, zoomSnap: 0, minZoom: 5, maxZoom: 13 })
   .setView([51.2, 10.3], 6);
 map.attributionControl.setPrefix(false);
-L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+const tiles = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
   maxZoom: 19,
   attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
     + ' · Wetter: <a href="https://open-meteo.com/">Open-Meteo</a>'
     + ' · Orte: <a href="https://www.geonames.org/">GeoNames</a>',
 }).addTo(map);
 const layer = L.layerGroup().addTo(map);
+
+// Leaflet lädt fehlgeschlagene Kacheln nicht erneut; nach einem Verbindungsabbruch bliebe die Karte leer.
+tiles.on('tileerror', ({ tile }) => {
+  const tries = Number(tile.dataset.tries || 0);
+  if (tries >= 3) return;
+  tile.dataset.tries = tries + 1;
+  setTimeout(() => { if (tile.isConnected) tile.src = tile.src; }, 1000 * 2 ** tries);
+});
 
 const placeRows = fetch('data/places.json').then((r) => {
   if (!r.ok) throw new Error('Ortsliste nicht ladbar');
