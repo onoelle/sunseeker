@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <!-- OpenStreetMap verlangt einen Referer beim Laden der Karte. -->
+  <meta name="referrer" content="strict-origin-when-cross-origin">
+  <meta name="theme-color" content="#ffb300">
+  <title>Sonnenradar</title>
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="stylesheet" href="vendor/leaflet.css">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main id="map" aria-label="Karte mit Sonnenstunden"></main>
+
+  <form id="search" role="search">
+    <input id="query" type="search" placeholder="Ort suchen" aria-label="Ort suchen" autocomplete="off" enterkeyhint="search">
+    <button type="button" id="locate" aria-label="Mein Standort" title="Mein Standort">
+      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="1.5" fill="currentColor"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg>
+    </button>
+    <ul id="results" hidden></ul>
+  </form>
+
+  <section id="panel">
+    <p id="status" role="status">Standort wird ermittelt …</p>
+    <button type="button" id="retry" hidden>Erneut versuchen</button>
+    <div id="legend" aria-hidden="true"><span>weniger Sonne</span><i></i><span>mehr Sonne</span></div>
+  </section>
+
+  <script src="vendor/leaflet.js"></script>
+  <script type="module" src="app.js"></script>
+</body>
+</html>
