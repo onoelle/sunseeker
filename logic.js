@@ -2,7 +2,10 @@
 
 export const CONFIG = {
   distanceKm: 100, // voreingestellte Zielentfernung (Luftlinie)
-  tolerance: 0.2, // erlaubte Abweichung davon als Anteil
+  tolerance: 0.2, // erlaubte Abweichung davon als Anteil …
+  minToleranceKm: 8, // … mindestens aber so viel, sonst fehlen bei kurzen Entfernungen Orte
+  nearbyKm: 20, // Umkreis im Zoom-Modus
+  nearbyMax: 16, // höchstens so viele Orte im Zoom-Modus
   directions: 8, // Anzahl der Himmelsrichtungen
   weakHours: 0.5, // ab hier farbig (blass)
   strongHours: 2, // ab hier kräftig
@@ -37,7 +40,7 @@ const angleBetween = (a, b) => Math.abs(((a - b + 540) % 360) - 180);
  */
 export function pickPlaces(origin, rows, config = CONFIG) {
   const sector = 360 / config.directions;
-  const toleranceKm = config.distanceKm * config.tolerance;
+  const toleranceKm = Math.max(config.distanceKm * config.tolerance, config.minToleranceKm);
   const maxLat = (config.distanceKm + toleranceKm) / 111;
   const candidates = [];
   for (const [name, lat, lon, population] of rows) {
@@ -57,6 +60,22 @@ export function pickPlaces(origin, rows, config = CONFIG) {
     }
   }
   return chosen.filter(Boolean);
+}
+
+/**
+ * Orte im Umkreis für den Zoom-Modus, größte zuerst.
+ * @param fits Prüft, ob das Schild des Ortes neben den schon gewählten Platz hat
+ */
+export function pickNearby(center, rows, fits, config = CONFIG) {
+  const chosen = [];
+  for (const [name, lat, lon, population] of rows) {
+    if (chosen.length >= config.nearbyMax) break;
+    if (Math.abs(lat - center.lat) > config.nearbyKm / 111) continue;
+    const km = distanceKm(center, { lat, lon });
+    const place = { name, lat, lon, population, km };
+    if (km <= config.nearbyKm && fits(place, chosen)) chosen.push(place);
+  }
+  return chosen;
 }
 
 export function nearestPlace(origin, rows) {
@@ -126,4 +145,14 @@ export function summary(hours, places, mode = 'day', config = CONFIG) {
     return `Losfahren lohnt sich heute nicht: Rund ${config.distanceKm} km entfernt ist es nirgends deutlich sonniger.`;
   }
   return `Am sonnigsten: ${best.name} mit ${mode === 'rest' ? 'noch ' : ''}${formatHours(best.hours)} (${formatDiff(best.diff)}).`;
+}
+
+export function nearbySummary(hours, places, mode = 'day', config = CONFIG) {
+  if (!places.length) return 'Im Umkreis wurden keine weiteren Orte gefunden.';
+  if (mode === 'rest' && [hours, ...places.map((p) => p.hours)].every((h) => roundTenth(h) === 0)) {
+    return 'Auch im Umkreis scheint heute keine Sonne mehr.';
+  }
+  const best = places.reduce((a, b) => (b.diff > a.diff ? b : a));
+  if (roundTenth(best.diff) < config.weakHours) return 'Im Umkreis ist es nirgends deutlich sonniger.';
+  return `Am sonnigsten: ${best.name} mit ${mode === 'rest' ? 'noch ' : ''}${formatHours(best.hours)}.`;
 }

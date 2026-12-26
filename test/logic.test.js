@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { CONFIG, arrowColor, bearing, distanceKm, formatDiff, pickPlaces, summary, sunHours } from '../logic.js';
+import { CONFIG, arrowColor, bearing, distanceKm, formatDiff, nearbySummary, pickNearby, pickPlaces, summary, sunHours } from '../logic.js';
 
 const rows = JSON.parse(readFileSync(new URL('../data/places.json', import.meta.url)));
 const berlin = { lat: 52.52, lon: 13.405 };
@@ -56,11 +56,11 @@ test('Texte', () => {
 });
 
 test('Entfernung ist einstellbar, der Ring wächst mit', () => {
-  for (const distanceKm of [50, 100, 250, 500]) {
+  for (const distanceKm of [20, 50, 100, 250, 500]) {
     const places = pickPlaces({ lat: 51.316, lon: 9.497 }, rows, { ...CONFIG, distanceKm });
     // 500 km nordwestlich von Kassel liegt nur Nordsee.
     assert.equal(places.length, distanceKm === 500 ? 7 : 8, `${distanceKm} km`);
-    for (const p of places) assert.ok(p.km >= distanceKm * 0.8 && p.km <= distanceKm * 1.2, p.name);
+    for (const p of places) assert.ok(Math.abs(p.km - distanceKm) <= Math.max(8, distanceKm * 0.2), p.name);
   }
 });
 
@@ -79,4 +79,16 @@ test('Verbleibende Stunden: vorangegangene Stunde, angebrochene anteilig, Ortsze
   assert.equal(rest('13:45'), 0.25);
   assert.equal(rest('14:00'), 0);
   assert.equal(sunHours({}), null);
+});
+
+test('Zoom-Modus: größte Orte im Umkreis, begrenzt, ohne Platz entfällt der Ort', () => {
+  const kassel = { lat: 51.316, lon: 9.497 };
+  const all = pickNearby(kassel, rows, () => true);
+  assert.ok(all.length > 5 && all.length <= CONFIG.nearbyMax);
+  for (const p of all) assert.ok(p.km <= 20, p.name);
+  assert.equal(all[0].name, 'Kassel');
+  assert.ok(!pickNearby(kassel, rows, (p) => p.name !== 'Kassel').some((p) => p.name === 'Kassel'));
+  assert.match(nearbySummary(1, [{ name: 'B', diff: 1, hours: 2 }]), /B mit 2,0\sh/);
+  assert.match(nearbySummary(1, [{ name: 'B', diff: 0.1, hours: 1.1 }]), /nirgends deutlich/);
+  assert.match(nearbySummary(0, [{ name: 'B', diff: 0, hours: 0 }], 'rest'), /keine Sonne mehr/);
 });

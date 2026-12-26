@@ -1,12 +1,13 @@
 /* global L */
 import {
-  CONFIG, arrowColor, formatDiff, formatHours, nearestPlace, pickPlaces, summary, sunHours,
-} from './logic.js?v=2';
+  CONFIG, arrowColor, formatDiff, formatHours, nearbySummary, nearestPlace, pickNearby, pickPlaces, summary,
+  sunHours,
+} from './logic.js?v=3';
 
 const $ = (id) => document.getElementById(id);
 const REFRESH_AFTER_MS = 60 * 60 * 1000;
 
-const map = L.map('map', { zoomControl: false, zoomSnap: 0, minZoom: 3, maxZoom: 13 })
+const map = L.map('map', { zoomControl: false, zoomSnap: 0, doubleClickZoom: false, minZoom: 3, maxZoom: 13 })
   .setView([51.2, 10.3], 6);
 map.attributionControl.setPrefix(false);
 const tiles = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
@@ -25,17 +26,24 @@ tiles.on('tileerror', ({ tile }) => {
   setTimeout(() => { if (tile.isConnected) tile.src = tile.src; }, 1000 * 2 ** tries);
 });
 
-const placeRows = fetch('data/places.json').then((r) => {
-  if (!r.ok) throw new Error('Ortsliste nicht ladbar');
-  return r.json();
-});
+async function loadRows(file) {
+  const response = await fetch(`data/${file}`);
+  if (!response.ok) throw new Error('Die Ortsliste konnte nicht geladen werden.');
+  return response.json();
+}
+const placeRows = loadRows('places.json');
 placeRows.catch(() => {}); // wird beim Verwenden gemeldet
+let smallRows = null; // kleinere Orte, erst für den Zoom-Modus nötig
+async function allRows() {
+  smallRows ??= loadRows('places-small.json').catch((error) => { smallRows = null; throw error; });
+  return [...await placeRows, ...await smallRows];
+}
 
 // Einstellungen bleiben auf dem Gerät gespeichert.
 const settings = { distanceKm: CONFIG.distanceKm, mode: 'day' };
 try {
   const saved = JSON.parse(localStorage.getItem('sonnenradar')) || {};
-  if (saved.distanceKm >= 50 && saved.distanceKm <= 500) settings.distanceKm = saved.distanceKm;
+  if (saved.distanceKm >= 20 && saved.distanceKm <= 500) settings.distanceKm = saved.distanceKm;
   if (saved.mode === 'rest') settings.mode = 'rest';
 } catch { /* ohne Speicher gelten die Voreinstellungen */ }
 function saveSettings() {
@@ -45,7 +53,8 @@ const config = () => ({ ...CONFIG, distanceKm: settings.distanceKm });
 
 let target = null; // zuletzt angefragter Standort, null während der Ortung
 let current = null; // { origin, data, places: [{ …, data }], distanceKm, loadedAt } mit Rohdaten je Ort
-let arrows = [];
+let near = null; // Zoom-Modus: wie current, aber mit den Orten im Umkreis; sonst null
+let labels = []; // { place, node, polygon } der gezeichneten Orte, ohne Pfeil im Zoom-Modus
 let busy = false; // Ortung oder Abruf läuft
 let request = 0; // verwirft Antworten, die von einer neueren Anfrage überholt wurden
 
@@ -92,12 +101,68 @@ async function show(origin) {
       loadedAt: Date.now(),
       places: places.map((p, i) => ({ ...p, data: others[i] })).filter((p) => sunHours(p.data)),
     };
+    near = null;
     render();
   } catch (error) {
-    if (id !== request) return;
-    const offline = error instanceof TypeError;
-    setStatus(offline ? 'Keine Verbindung. Bitte Internet prüfen.' : error.message, () => show(origin));
+    if (id === request) showError(error, () => show(origin));
   }
+}
+
+function showError(error, retry) {
+  const offline = error instanceof TypeError;
+  setStatus(offline ? 'Keine Verbindung. Bitte Internet prüfen.' : error.message, retry);
+}
+
+/** Zoom-Modus: Sonnenstunden der Orte rund um einen Punkt. */
+async function showNear(point) {
+  const id = ++request;
+  map.closePopup();
+  setStatus('Orte im Umkreis werden geladen …', null, true);
+  try {
+    const rows = await allRows();
+    const { zoom } = viewport(point, circlePoints(point));
+    const at = map.project([point.lat, point.lon], zoom);
+    const pixel = (p) => map.project([p.lat, p.lon], zoom).subtract(at);
+    // Geschätzte halbe Schildbreite; kleine Überlappungen löst spreadLabels.
+    const half = (p) => Math.min(42, 8 + Math.max(18, p.name.length * 3.1));
+    const circle = document.querySelector('.center').offsetWidth / 2 + 3;
+    const fits = (place, chosen) => {
+      const a = pixel(place);
+      if (Math.abs(a.x) < half(place) + circle && Math.abs(a.y) < 20 + circle) return false;
+      return chosen.every((p) => {
+        const b = pixel(p);
+        return Math.abs(a.x - b.x) > half(place) + half(p) + 3 || Math.abs(a.y - b.y) > 38;
+      });
+    };
+    const places = pickNearby(point, rows, fits);
+    const [data, ...others] = await fetchWeather([point, ...places]);
+    if (id !== request) return;
+    if (!sunHours(data)) throw new Error('Für diesen Ort gibt es heute keine Sonnenstunden-Daten.');
+    near = {
+      origin: { ...point, name: point.name || nearestPlace(point, rows)?.name || 'diesen Punkt' },
+      data,
+      loadedAt: Date.now(),
+      places: places.map((p, i) => ({ ...p, data: others[i] })).filter((p) => sunHours(p.data)),
+    };
+    render();
+  } catch (error) {
+    if (id === request) showError(error, () => showNear(point));
+  }
+}
+
+function closeNear() {
+  request++;
+  near = null;
+  if (isStale(current)) refresh(); else render();
+}
+$('back').addEventListener('click', closeNear);
+document.addEventListener('keydown', (event) => { if (event.key === 'Escape' && near) closeNear(); });
+
+/** Himmelsrichtungen auf dem Rand des Umkreises, damit er ganz ins Bild passt. */
+function circlePoints({ lat, lon }) {
+  const dLat = CONFIG.nearbyKm / 111;
+  const dLon = dLat / Math.cos((lat * Math.PI) / 180);
+  return [{ lat: lat + dLat, lon }, { lat: lat - dLat, lon }, { lat, lon: lon + dLon }, { lat, lon: lon - dLon }];
 }
 
 function element(tag, className, ...children) {
@@ -113,43 +178,101 @@ function label(point, node, options) {
   }).addTo(layer);
 }
 
+/**
+ * Einfaches und doppeltes Tippen über Klickpaare unterscheiden. Das eingebaute dblclick
+ * kommt auf Touchgeräten je nach Browser gar nicht oder nur bei sehr schnellem Tippen.
+ */
+function onTap(layerOrMap, single, double) {
+  let last = null;
+  let timer;
+  layerOrMap.on('click', (event) => {
+    // Zeitpunkt des Tippens selbst, damit ein ausgelastetes Gerät ihn nicht verfälscht
+    const now = event.originalEvent.timeStamp;
+    const p = event.containerPoint;
+    if (last && now - last.time < 400 && p.distanceTo(last.point) < 30) {
+      clearTimeout(timer);
+      last = null;
+      double(event);
+      return;
+    }
+    last = { time: now, point: p };
+    clearTimeout(timer);
+    if (single) timer = setTimeout(() => single(event), 400);
+  });
+}
+
+function placePopup(p, still) {
+  const button = element('button', '', `Orte im Umkreis von ${CONFIG.nearbyKm} km`);
+  button.type = 'button';
+  button.addEventListener('click', () => showNear(p));
+  return element('div', '', element('b', '', p.name), element('br'),
+    `${still}${formatHours(p.hours)} Sonne heute (${formatDiff(p.diff)})`, element('br'),
+    `${Math.round(p.km)} km Luftlinie`, element('br'), button);
+}
+
 function render() {
-  const { origin } = current;
+  const view = near ?? current;
+  const { origin } = view;
   const { mode } = settings;
   const now = Date.now();
-  const hours = sunHours(current.data, now)[mode];
-  const places = current.places.map((p) => {
+  const hours = sunHours(view.data, now)[mode];
+  const places = view.places.map((p) => {
     const h = sunHours(p.data, now)[mode];
     return { ...p, hours: h, diff: h - hours };
   });
   const still = mode === 'rest' ? 'noch ' : '';
   layer.clearLayers();
 
-  arrows = places.map((p) => ({
+  if (near) {
+    L.circle([origin.lat, origin.lon], {
+      radius: CONFIG.nearbyKm * 1000, color: '#1158cc', weight: 1.5, dashArray: '5 6', fillOpacity: 0.04, interactive: false,
+    }).addTo(layer);
+  }
+  // Übersicht: Differenz mit Pfeil. Zoom-Modus: Sonnenstunden, die Differenz zeigt nur der farbige Rand.
+  labels = places.map((p) => ({
     place: p,
-    node: element('div', 'place', element('b', '', formatDiff(p.diff)), element('span', '', p.name)),
-    polygon: L.polygon([], {
+    node: element('div', near ? 'place near' : 'place',
+      element('b', '', near ? formatHours(p.hours) : formatDiff(p.diff)), element('span', '', p.name)),
+    polygon: near ? null : L.polygon([], {
       color: '#39424e', weight: 1, opacity: 0.55, fillColor: arrowColor(p.diff), fillOpacity: 0.95, interactive: false,
     }).addTo(layer),
   }));
 
-  for (const { place: p, node } of arrows) {
-    label(p, node, { alt: `${p.name}: ${formatDiff(p.diff)}`, title: p.name })
-      .bindPopup(element('div', '', element('b', '', p.name), element('br'),
-        `${still}${formatHours(p.hours)} Sonne heute`, element('br'), `${Math.round(p.km)} km Luftlinie`));
+  for (const { place: p, node } of labels) {
+    if (near) node.style.borderColor = arrowColor(p.diff);
+    const marker = label(p, node, { alt: `${p.name}: ${node.firstChild.textContent}`, title: p.name });
+    const open = () => map.openPopup(placePopup(p, still), [p.lat, p.lon], {
+      offset: [0, -8],
+      // Nicht unter Suchfeld oder Infokarte öffnen.
+      autoPanPaddingTopLeft: [12, $('search').getBoundingClientRect().bottom + 10],
+      autoPanPaddingBottomRight: [12, 12],
+    });
+    onTap(marker, open, () => showNear(p));
+    marker.on('keypress', (event) => { if (event.originalEvent.key === 'Enter') open(); });
   }
-  label(origin, element('div', 'center', element('b', '', formatHours(hours)), element('span', '', mode === 'rest' ? 'Sonne übrig' : 'Sonne heute')), {
-    interactive: false, keyboard: false, zIndexOffset: 1000,
+  const center = label(origin, element('div', 'center', element('b', '', formatHours(hours)), element('span', '', mode === 'rest' ? 'Sonne übrig' : 'Sonne heute')), {
+    keyboard: false, zIndexOffset: 1000,
   });
+  onTap(center, null, () => { if (!near) showNear(origin); });
 
-  setStatus(`${origin.name}: ${still}${formatHours(hours)} Sonne heute. ${summary(hours, places, mode, { ...CONFIG, distanceKm: current.distanceKm })}`);
+  for (const id of ['distance', 'distance-value']) $(id).hidden = Boolean(near);
+  document.querySelector('label[for=distance]').hidden = Boolean(near);
+  $('back').hidden = !near;
+  setStatus(near
+    ? `Rund um ${origin.name}: ${still}${formatHours(hours)} Sonne heute. ${nearbySummary(hours, places, mode)}`
+    : `${origin.name}: ${still}${formatHours(hours)} Sonne heute. ${summary(hours, places, mode, { ...CONFIG, distanceKm: view.distanceKm })}`);
   fit();
   drawArrows();
 }
 
-/** Zoomt so, dass der Standort genau in der Mitte bleibt und alle Orte sichtbar sind. */
 function fit() {
-  const { origin, places } = current;
+  const { origin, places } = near ?? current;
+  const { center, zoom } = viewport(origin, near ? circlePoints(origin) : places);
+  map.setView(center, zoom, { animate: false });
+}
+
+/** Ausschnitt, in dem der Punkt genau in der Mitte liegt und alle Orte sichtbar sind. */
+function viewport(origin, places) {
   const size = map.getSize();
   const panel = $('panel').getBoundingClientRect();
   // Im Querformat auf dem Handy stehen Suche und Infokarte links neben der Karte (siehe style.css).
@@ -168,12 +291,12 @@ function fit() {
   const zoom = Number.isFinite(scale) && scale > 0 ? Math.log2(scale) : 8;
   // Mitte des freien Bereichs zwischen Suchfeld und Infokarte statt Mitte des Fensters.
   const center = map.project([origin.lat, origin.lon], zoom).add([-left / 2, (bottom - top) / 2]);
-  map.setView(map.unproject(center, zoom), zoom, { animate: false });
+  return { center: map.unproject(center, zoom), zoom };
 }
 
 /** Schiebt überlappende Schilder senkrecht auseinander, denn auf dem Handy ist die Breite knapp. */
 function spreadLabels() {
-  const boxes = arrows.map(({ place, node }) => {
+  const boxes = labels.map(({ place, node }) => {
     const { x, y } = map.latLngToLayerPoint([place.lat, place.lon]);
     return { node, x, y, y0: y, w: node.offsetWidth, h: node.offsetHeight };
   });
@@ -198,9 +321,10 @@ function spreadLabels() {
 function drawArrows() {
   if (!current) return;
   spreadLabels();
+  if (near) return;
   const start = document.querySelector('.center').offsetWidth / 2 + 5;
   const from = map.latLngToLayerPoint([current.origin.lat, current.origin.lon]);
-  for (const { place, node, polygon } of arrows) {
+  for (const { place, node, polygon } of labels) {
     const to = map.latLngToLayerPoint([place.lat, place.lon]);
     const delta = to.subtract(from);
     const length = Math.hypot(delta.x, delta.y);
@@ -283,6 +407,14 @@ $('search').addEventListener('submit', (event) => {
   if (first && !$('results').hidden) first.click(); else search();
 });
 map.on('click', () => { $('results').hidden = true; });
+// Doppeltippen auf die Karte: gemeint ist der Ort, dessen Name dort steht, sonst genau dieser Punkt.
+onTap(map, null, async ({ latlng, containerPoint }) => {
+  if (!current) return;
+  const rows = await placeRows.catch(() => []);
+  const hit = rows.find(([, lat, lon]) => Math.abs(lat - latlng.lat) < 1
+    && map.latLngToContainerPoint([lat, lon]).distanceTo(containerPoint) < 30);
+  showNear(hit ? { name: hit[0], lat: hit[1], lon: hit[2] } : { lat: latlng.lat, lon: latlng.lng });
+});
 
 $('distance').value = settings.distanceKm;
 const showDistance = () => { $('distance-value').textContent = `${$('distance').value} km`; };
@@ -307,12 +439,18 @@ for (const radio of document.querySelectorAll('input[name=mode]')) {
   });
 }
 
+function isStale({ loadedAt }) {
+  return Date.now() - loadedAt > REFRESH_AFTER_MS || new Date(loadedAt).toDateString() !== new Date().toDateString();
+}
+function refresh() {
+  if (near) showNear(near.origin);
+  else if (current.origin.gps) locate();
+  else show(current.origin);
+}
 // Beim Zurückkehren in die App veraltete Werte (oder die von gestern) erneuern.
 document.addEventListener('visibilitychange', () => {
   if (document.hidden || !current) return;
-  const stale = Date.now() - current.loadedAt > REFRESH_AFTER_MS
-    || new Date(current.loadedAt).toDateString() !== new Date().toDateString();
-  if (stale) { if (current.origin.gps) locate(); else show(current.origin); } else if (settings.mode === 'rest' && !busy) render();
+  if (isStale(near ?? current)) refresh(); else if (settings.mode === 'rest' && !busy) render();
 });
 
 locate();

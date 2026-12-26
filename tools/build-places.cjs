@@ -1,4 +1,4 @@
-// Erzeugt data/places.json aus GeoNames-Daten (npm-Paket all-the-cities, Quelle geonames.org, CC BY 4.0).
+// Erzeugt data/places.json (ab 5.000 Einwohnern) und data/places-small.json (2.000 bis 4.999) aus GeoNames-Daten (npm-Paket all-the-cities, Quelle geonames.org, CC BY 4.0).
 // Aufruf: npm install --no-save all-the-cities && node tools/build-places.cjs
 const fs = require('fs');
 const path = require('path');
@@ -26,7 +26,7 @@ const rows = cities
   .filter((c) => {
     const [lon, lat] = c.loc.coordinates;
     return lat > 34 && lat < 72 && lon > -25 && lon < 45
-      && c.population >= 5000 && !EXCLUDED.has(c.featureCode)
+      && c.population >= 2000 && !EXCLUDED.has(c.featureCode)
       && !(c.country === 'PL' && WARSAW_DISTRICTS.has(c.name));
   })
   .sort((a, b) => b.population - a.population)
@@ -35,5 +35,9 @@ const rows = cities
     return [GERMAN_NAMES[`${c.country}:${c.name}`] || c.name.replace(/ \(.*\)$/, ''), +lat.toFixed(3), +lon.toFixed(3), c.population];
   });
 
-fs.writeFileSync(path.join(__dirname, '../data/places.json'), `[\n${rows.map((r) => JSON.stringify(r)).join(',\n')}\n]\n`);
-console.log(`${rows.length} Orte`);
+function write(file, list) {
+  fs.writeFileSync(path.join(__dirname, '../data', file), `[\n${list.map((r) => JSON.stringify(r)).join(',\n')}\n]\n`);
+  console.log(`${file}: ${list.length} Orte`);
+}
+write('places.json', rows.filter((r) => r[3] >= 5000));
+write('places-small.json', rows.filter((r) => r[3] < 5000));

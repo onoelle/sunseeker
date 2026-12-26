@@ -20,6 +20,7 @@ body { font: 16px/1.4 system-ui, sans-serif; color: var(--ink); }
 #status { margin: 0; font-weight: 600; text-wrap: pretty; }
 #retry { margin-top: 8px; padding: 8px 14px; font: inherit; font-weight: 600; color: #fff; border: 0; border-radius: 9px; background: #1158cc; cursor: pointer; }
 #controls { display: grid; grid-template-columns: auto 1fr 4em; align-items: center; gap: 4px 10px; margin-top: 8px; font-size: 14px; }
+#back { grid-column: 1 / -1; justify-self: start; padding: 6px 0; font: inherit; font-weight: 600; color: #1158cc; border: 0; background: none; cursor: pointer; }
 #distance { width: 100%; height: 32px; margin: 0; accent-color: #1158cc; cursor: pointer; }
 #distance-value { font-weight: 600; text-align: right; font-variant-numeric: tabular-nums; }
 #controls fieldset { grid-column: 1 / -1; display: flex; min-width: 0; margin: 0; padding: 3px; border: 0; border-radius: 10px; background: #e6eaef; }
@@ -40,6 +41,9 @@ body { font: 16px/1.4 system-ui, sans-serif; color: var(--ink); }
 .place { max-width: 92px; padding: 3px 8px; border-radius: 9px; background: var(--card); box-shadow: var(--shadow); line-height: 1.2; }
 .place b { display: block; font-size: 16px; white-space: nowrap; }
 .place span { display: block; overflow: hidden; font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.place { cursor: pointer; }
+.place.near { border-bottom: 4px solid; }
+.leaflet-popup-content button { margin-top: 8px; padding: 7px 10px; font: inherit; font-weight: 600; color: #fff; border: 0; border-radius: 8px; background: #1158cc; cursor: pointer; }
 .leaflet-popup-content { font: 14px/1.45 system-ui, sans-serif; }
 .leaflet-control-attribution { font-size: 11px; }
 
