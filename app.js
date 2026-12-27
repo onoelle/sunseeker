@@ -39,7 +39,7 @@ async function allRows() {
   return [...await placeRows, ...await smallRows];
 }
 
-// Einstellungen bleiben auf dem Gerät gespeichert.
+// Einstellungen bleiben auf dem Gerät gespeichert, noch unter dem früheren App-Namen, damit sie nicht verloren gehen.
 const settings = { distanceKm: CONFIG.distanceKm, mode: 'day' };
 try {
   const saved = JSON.parse(localStorage.getItem('sonnenradar')) || {};

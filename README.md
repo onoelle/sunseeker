@@ -1,4 +1,4 @@
-# Sonnenradar
+# Sunseeker
 
 Zeigt auf einer Karte die Sonnenstunden für heute oder morgen am eigenen Standort und, wie viel mehr oder weniger Sonne es in acht Richtungen in einstellbarer Entfernung gibt.
 
