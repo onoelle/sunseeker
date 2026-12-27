@@ -2,7 +2,8 @@
 import {
   CONFIG, DIRECTIONS, arrowColor, formatDiff, formatHours, nearbySummary, nearestPlace, pickInDirection,
   pickNearby, pickPlaces, pointAt, summary, sunHours,
-} from './logic.js?v=5';
+} from './logic.js';
+import { startServiceWorker } from './pwa.js';
 
 const $ = (id) => document.getElementById(id);
 const REFRESH_AFTER_MS = 60 * 60 * 1000;
@@ -19,9 +20,10 @@ const tiles = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
 const layer = L.layerGroup().addTo(map);
 
 // Leaflet lädt fehlgeschlagene Kacheln nicht erneut; nach einem Verbindungsabbruch bliebe die Karte leer.
+let tilesMissing = false; // dann beim nächsten „online“ neu laden
 tiles.on('tileerror', ({ tile }) => {
   const tries = Number(tile.dataset.tries || 0);
-  if (tries >= 3) return;
+  if (tries >= 3) { tilesMissing = true; return; }
   tile.dataset.tries = tries + 1;
   setTimeout(() => { if (tile.isConnected) tile.src = tile.src; }, 1000 * 2 ** tries);
 });
@@ -31,13 +33,16 @@ async function loadRows(file) {
   if (!response.ok) throw new Error('Die Ortsliste konnte nicht geladen werden.');
   return response.json();
 }
-const placeRows = loadRows('places.json');
-placeRows.catch(() => {}); // wird beim Verwenden gemeldet
-let smallRows = null; // kleinere Orte, erst für den Zoom-Modus nötig
-async function allRows() {
-  smallRows ??= loadRows('places-small.json').catch((error) => { smallRows = null; throw error; });
-  return [...await placeRows, ...await smallRows];
+const rowCache = {};
+/** Ortslisten nur einmal laden, nach einem Fehlschlag aber erneut versuchen. */
+function rowsOf(file) {
+  rowCache[file] ??= loadRows(file).catch((error) => { delete rowCache[file]; throw error; });
+  return rowCache[file];
 }
+const placeRows = () => rowsOf('places.json');
+placeRows().catch(() => {}); // wird beim Verwenden gemeldet
+// Die kleineren Orte sind erst für Zoom-Modus und Richtungsansicht nötig.
+const allRows = async () => (await Promise.all([placeRows(), rowsOf('places-small.json')])).flat();
 
 // Einstellungen bleiben auf dem Gerät gespeichert, noch unter dem früheren App-Namen, damit sie nicht verloren gehen.
 const settings = { distanceKm: CONFIG.distanceKm, mode: 'day' };
@@ -61,14 +66,41 @@ let labels = []; // { place, node, polygon } der gezeichneten Orte, ohne Pfeil i
 let busy = false; // Ortung oder Abruf läuft
 let request = 0; // verwirft Antworten, die von einer neueren Anfrage überholt wurden
 
+let whenOnline = null; // was nach einem Verbindungsabbruch nachzuholen ist
+
 function setStatus(text, retry = null, loading = false) {
   busy = loading;
+  whenOnline = null;
   $('status').textContent = text;
   $('retry').hidden = !retry;
   $('retry').onclick = retry;
 }
 
-/** Wetterdaten für heute und morgen, je Punkt in dessen Ortszeit. */
+// Die letzte Übersicht bleibt auf dem Gerät, damit die App sofort und auch ohne Internet etwas zeigt.
+const LAST_VIEW = 'sunseeker-last';
+function saveView() {
+  try { localStorage.setItem(LAST_VIEW, JSON.stringify(current)); } catch { /* nicht schlimm */ }
+}
+function restoreView() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(LAST_VIEW));
+    // Nach zwei Tagen enthält die gespeicherte Vorhersage den heutigen Tag nicht mehr vollständig.
+    if (saved && sunHours(saved.data)) { current = saved; render(); }
+  } catch { current = null; }
+}
+
+/** „Stand: 08:12 Uhr.“, bei älteren Werten mit Tag. Ohne angezeigte Werte leer. */
+function asOf() {
+  const view = near ?? focus ?? current;
+  if (!view) return '';
+  const date = new Date(view.loadedAt);
+  const time = date.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
+  const day = date.toDateString() === new Date().toDateString()
+    ? '' : `${date.toLocaleDateString('de-DE', { weekday: 'long' })}, `;
+  return `Stand für ${view.origin.name}: ${day}${time} Uhr.`;
+}
+
+/** Wetterdaten für heute und die nächsten zwei Tage, je Punkt in dessen Ortszeit. */
 async function fetchWeather(points) {
   const params = new URLSearchParams({
     // Zwei Nachkommastellen (rund 1 km) reichen fürs Wetter und schonen die Privatsphäre.
@@ -77,7 +109,7 @@ async function fetchWeather(points) {
     daily: 'sunshine_duration',
     hourly: 'sunshine_duration',
     timezone: 'auto',
-    forecast_days: '2',
+    forecast_days: '3', // der dritte Tag, damit gespeicherte Werte auch am Folgetag ein „Morgen“ haben
   });
   const response = await fetch(`https://api.open-meteo.com/v1/forecast?${params}`);
   if (response.status === 429) throw new Error('Das Abruflimit von Open-Meteo ist erreicht. Bitte später erneut versuchen.');
@@ -91,7 +123,7 @@ async function show(origin) {
   target = origin;
   setStatus('Sonnenstunden werden geladen …', null, true);
   try {
-    const rows = await placeRows;
+    const rows = await placeRows();
     const places = pickPlaces(origin, rows, chosen);
     const [data, ...others] = await fetchWeather([origin, ...places]);
     if (id !== request) return;
@@ -106,15 +138,19 @@ async function show(origin) {
     };
     near = null;
     focus = null;
+    saveView();
     render();
   } catch (error) {
     if (id === request) showError(error, () => show(origin));
   }
 }
 
+/** Meldet einen Fehler. Die bisherigen Werte bleiben stehen, dann mit Zeitpunkt. */
 function showError(error, retry) {
   const offline = error instanceof TypeError;
-  setStatus(offline ? 'Keine Verbindung. Bitte Internet prüfen.' : error.message, retry);
+  setStatus(`${offline ? 'Keine Verbindung.' : error.message} ${asOf() || (offline ? 'Bitte Internet prüfen.' : '')}`.trim(), retry);
+  if (offline) whenOnline = retry;
+  if (current) render(true); // seit dem Laden kann ein neuer Tag begonnen haben
 }
 
 /** Zoom-Modus: Sonnenstunden der Orte rund um einen Punkt. */
@@ -303,13 +339,25 @@ function compassRadius() {
   return document.querySelector('.center').offsetWidth / 2 + (button ? button.offsetWidth + 5 : 0);
 }
 
-function render() {
+/** Die Vorhersage reicht nicht mehr bis heute: Anzeige leeren und neu laden. */
+function discard(origin) {
+  layer.clearLayers();
+  labels = [];
+  current = focus = near = null;
+  $('back').hidden = true;
+  if (origin.gps) locate(); else show(origin);
+}
+
+/** @param keepStatus lässt die Meldung über eine laufende oder gescheiterte Anfrage stehen */
+function render(keepStatus = false) {
   const view = near ?? focus ?? current;
   const { origin } = view;
   const { mode } = settings;
   const now = Date.now();
-  const hours = sunHours(view.data, now)[mode];
-  const places = view.places.map((p) => {
+  const own = sunHours(view.data, now);
+  if (!own) return discard(origin);
+  const hours = own[mode];
+  const places = view.places.filter((p) => sunHours(p.data, now)).map((p) => {
     const h = sunHours(p.data, now)[mode];
     return { ...p, hours: h, diff: h - hours };
   });
@@ -355,10 +403,13 @@ function render() {
   document.querySelector('label[for=distance]').hidden = Boolean(near);
   $('back').hidden = !near && !focus;
   $('back').textContent = near && focus ? `‹ Zurück zu Richtung ${DIRECTIONS[focus.direction]}` : '‹ Zurück zur Übersicht';
-  const own = `${near ? 'Rund um ' : ''}${origin.name}: ${still}${formatHours(hours)} Sonne ${day}.`;
-  if (near) setStatus(`${own} ${nearbySummary(hours, places, mode)}`);
-  else if (focus) setStatus(`${own} ${nearbySummary(hours, places, mode, `Richtung ${DIRECTIONS[focus.direction]}`)}`);
-  else setStatus(`${own} ${summary(hours, places, mode, { ...CONFIG, distanceKm: view.distanceKm })}`);
+  const age = isStale(view) || !navigator.onLine ? `${asOf()} ` : '';
+  const intro = `${age}${near ? 'Rund um ' : ''}${origin.name}: ${still}${formatHours(hours)} Sonne ${day}.`;
+  if (!keepStatus) {
+    if (near) setStatus(`${intro} ${nearbySummary(hours, places, mode)}`);
+    else if (focus) setStatus(`${intro} ${nearbySummary(hours, places, mode, `Richtung ${DIRECTIONS[focus.direction]}`)}`);
+    else setStatus(`${intro} ${summary(hours, places, mode, { ...CONFIG, distanceKm: view.distanceKm })}`);
+  }
   fit();
   drawArrows();
 }
@@ -529,10 +580,12 @@ function locate() {
   const failed = (text) => {
     if (id !== request) return;
     target = current?.origin ?? null;
-    setStatus(text, locate);
+    setStatus(`${text} ${asOf()}`.trim(), locate);
+    if (current) render(true);
   };
+  if (!navigator.onLine && current) return showError(new TypeError('offline'), locate);
   if (!navigator.geolocation) return failed('Dein Browser kennt keinen Standort. Suche oben einen Ort.');
-  setStatus('Standort wird ermittelt …', null, true);
+  setStatus(`${asOf()} Standort wird ermittelt …`.trim(), null, true);
   navigator.geolocation.getCurrentPosition(
     ({ coords }) => { if (id === request) show({ lat: coords.latitude, lon: coords.longitude, gps: true }); },
     (error) => failed(error.code === error.PERMISSION_DENIED
@@ -589,7 +642,7 @@ map.on('click', () => { $('results').hidden = true; });
 // Doppeltippen auf die Karte: gemeint ist der Ort, dessen Name dort steht, sonst genau dieser Punkt.
 onTap(map, null, async ({ latlng, containerPoint }) => {
   if (!current) return;
-  const rows = await placeRows.catch(() => []);
+  const rows = await placeRows().catch(() => []);
   const hit = rows.find(([, lat, lon]) => Math.abs(lat - latlng.lat) < 1
     && map.latLngToContainerPoint([lat, lon]).distanceTo(containerPoint) < 30);
   showNear(hit ? { name: hit[0], lat: hit[1], lon: hit[2] } : { lat: latlng.lat, lon: latlng.lng });
@@ -615,8 +668,8 @@ for (const radio of document.querySelectorAll('input[name=mode]')) {
   radio.addEventListener('change', () => {
     settings.mode = radio.value;
     saveSettings();
-    // Beide Werte sind schon geladen. Läuft gerade eine Anfrage, zeichnet sie selbst neu.
-    if (current && !busy) render();
+    // Alle Werte sind schon geladen. Meldungen über eine laufende oder gescheiterte Anfrage bleiben stehen.
+    if (current) render(busy || !$('retry').hidden);
   });
 }
 
@@ -635,4 +688,16 @@ document.addEventListener('visibilitychange', () => {
   if (isStale(near ?? focus ?? current)) refresh(); else if (settings.mode === 'rest' && !busy) render();
 });
 
+window.addEventListener('online', () => {
+  if (tilesMissing) { tilesMissing = false; tiles.redraw(); }
+  whenOnline?.();
+});
+
+startServiceWorker((activate) => {
+  $('update').hidden = false;
+  $('update').onclick = activate;
+  if (current) { fit(); drawArrows(); }
+});
+
+restoreView();
 locate();

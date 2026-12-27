@@ -15,7 +15,13 @@ Statische Seite ohne Build-Schritt: `npm start`, dann http://localhost:8000 öff
 
 Tests: `npm test`. Voreingestellte Entfernung, Anzahl der Richtungen und Farbschwellen stehen in `CONFIG` in `logic.js`.
 
-Jeder Push auf `main` geht über GitHub Pages live. Bei Änderungen an `app.js`, `logic.js` oder `style.css` die Nummer hinter `?v=` in `index.html` und `app.js` erhöhen, sonst mischt der Browser-Cache alte und neue Dateien.
+Jeder Push auf `main` geht über GitHub Pages live. **Vor jedem Commit `npm run build` ausführen**, sonst bleiben installierte Apps auf der alten Version. Der Befehl trägt die Prüfsummen aller App-Dateien in `sw.js` ein. `npm test` schlägt fehl, wenn das vergessen wurde.
+
+## Ohne Internet
+
+Die App lässt sich installieren und startet auch offline. `sw.js` speichert alle App-Dateien und tauscht sie nur gemeinsam aus. Eine neue Version wird beim nächsten Start aktiv oder über die Schaltfläche „Neue Version verfügbar“. Die zuletzt geladene Übersicht liegt im `localStorage` und wird offline mit ihrem Zeitpunkt gezeigt, auch noch am Folgetag.
+
+Kartenkacheln speichert die App bewusst nicht selbst, weil die [Nutzungsregeln von OpenStreetMap](https://operations.osmfoundation.org/policies/tiles/) Offline-Karten ausschließen. Offline erscheint nur, was der normale Browser-Cache noch hat.
 
 ## Quellen
 

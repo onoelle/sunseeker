@@ -70,10 +70,10 @@ test('Entfernung ist einstellbar, der Ring wächst mit', () => {
 
 test('Verbleibende Stunden: vorangegangene Stunde, angebrochene anteilig, Ortszeit', () => {
   // Sonne von 12 bis 15 Uhr Ortszeit (UTC+1), Folgetag wird ignoriert
-  const time = Array.from({ length: 48 }, (_, i) => `2026-12-${26 + Math.floor(i / 24)}T${String(i % 24).padStart(2, '0')}:00`);
+  const time = Array.from({ length: 72 }, (_, i) => `2026-12-${26 + Math.floor(i / 24)}T${String(i % 24).padStart(2, '0')}:00`);
   const data = {
     utc_offset_seconds: 3600,
-    daily: { sunshine_duration: [3 * 3600, 3600] },
+    daily: { time: ['2026-12-26', '2026-12-27', '2026-12-28'], sunshine_duration: [3 * 3600, 3600, 7200] },
     hourly: { time, sunshine_duration: time.map((_, i) => ([13, 14, 15, 37].includes(i) ? 3600 : 0)) },
   };
   const rest = (utc) => sunHours(data, Date.parse(`2026-12-26T${utc}:00Z`)).rest;
@@ -83,6 +83,10 @@ test('Verbleibende Stunden: vorangegangene Stunde, angebrochene anteilig, Ortsze
   assert.equal(rest('11:30'), 2.5);
   assert.equal(rest('13:45'), 0.25);
   assert.equal(rest('14:00'), 0);
+  // Am Folgetag zählen aus derselben Vorhersage die Werte des neuen Tages, danach reicht sie nicht mehr.
+  const next = sunHours(data, Date.parse('2026-12-26T23:30:00Z'));
+  assert.deepEqual(next, { day: 1, rest: 1, tomorrow: 2 });
+  assert.equal(sunHours(data, Date.parse('2026-12-27T23:30:00Z')), null);
   assert.equal(sunHours({}), null);
 });
 

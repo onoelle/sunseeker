@@ -124,15 +124,22 @@ export function nearestPlace(origin, rows) {
  * Die angebrochene Stunde zählt anteilig.
  */
 export function sunHours(data, now = Date.now()) {
-  const day = data.daily?.sunshine_duration?.[0];
-  const tomorrow = data.daily?.sunshine_duration?.[1];
   const times = data.hourly?.time;
   const values = data.hourly?.sunshine_duration;
-  if (typeof day !== 'number' || typeof tomorrow !== 'number' || !times || !values) return null;
+  const daily = data.daily?.sunshine_duration;
+  const dates = data.daily?.time;
+  if (!times || !values || !daily || !dates) return null;
+  const offset = data.utc_offset_seconds * 1000;
+  // Gespeicherte Vorhersagen können von gestern sein: den heutigen Tag am Ort suchen.
+  const today = new Date(now + offset).toISOString().slice(0, 10);
+  const index = today < dates[0] ? 0 : dates.indexOf(today);
+  const day = daily[index];
+  const tomorrow = daily[index + 1];
+  if (typeof day !== 'number' || typeof tomorrow !== 'number') return null;
   const HOUR = 3600 * 1000;
   let rest = 0;
-  for (let i = 1; i <= 24 && i < times.length; i++) {
-    const end = Date.parse(`${times[i]}Z`) - data.utc_offset_seconds * 1000;
+  for (let i = index * 24 + 1; i <= index * 24 + 24 && i < times.length; i++) {
+    const end = Date.parse(`${times[i]}Z`) - offset;
     rest += (values[i] || 0) * Math.min(1, Math.max(0, (end - now) / HOUR));
   }
   return { day: day / 3600, rest: rest / 3600, tomorrow: tomorrow / 3600 };

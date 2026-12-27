@@ -7,11 +7,11 @@
   <meta name="referrer" content="strict-origin-when-cross-origin">
   <meta name="theme-color" content="#ffb300">
   <title>Sunseeker</title>
-  <link rel="icon" href="icon.svg?v=2" type="image/svg+xml">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="apple-touch-icon.png">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="stylesheet" href="vendor/leaflet.css">
-  <link rel="stylesheet" href="style.css?v=5">
+  <link rel="stylesheet" href="style.css">
 </head>
 <body>
   <main id="map" aria-label="Karte mit Sonnenstunden"></main>
@@ -28,6 +28,7 @@
     <p id="status" role="status">Standort wird ermittelt …</p>
     <button type="button" id="retry" hidden>Erneut versuchen</button>
     <div id="controls">
+      <button type="button" id="update" hidden>Neue Version verfügbar: jetzt laden</button>
       <button type="button" id="back" hidden>‹ Zurück zur Übersicht</button>
       <label for="distance">Entfernung</label>
       <input type="range" id="distance" min="20" max="500" step="10" value="100">
@@ -43,6 +44,6 @@
   </section>
 
   <script src="vendor/leaflet.js"></script>
-  <script type="module" src="app.js?v=5"></script>
+  <script type="module" src="app.js"></script>
 </body>
 </html>
